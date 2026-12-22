@@ -1,5 +1,6 @@
 // What Claude is told. Shared by the server and the claude.ai preview so both build the same way.
 import { z } from "zod";
+import { MODEL_GUIDE } from "./models.ts";
 import { WorldSchema, LIMITS } from "./world.ts";
 
 const point = z.tuple([z.number(), z.number(), z.number()]);
@@ -15,6 +16,8 @@ export const RequestSchema = z.object({
   pointingAt: z.string().max(40).nullable(),
   /** The last few things they said, oldest first, so "make it taller" makes sense. */
   earlier: z.array(z.string().max(1000)).max(6),
+  /** Whether a Blender server is connected to make detailed models. */
+  models: z.boolean().default(false),
 });
 export type SpeakRequest = z.infer<typeof RequestSchema>;
 
@@ -78,6 +81,7 @@ const round = (v: number[]) => v.map((n) => Math.round(n * 10) / 10);
 
 export function userMessage(r: SpeakRequest): string {
   return [
+    r.models ? MODEL_GUIDE : "",
     `World now:\n${JSON.stringify(r.world)}`,
     r.earlier.length ? `They said earlier, oldest first:\n${JSON.stringify(r.earlier)}` : "",
     `They stand at ${JSON.stringify(round(r.standing))} facing direction ${JSON.stringify(round(r.facing))}.`,

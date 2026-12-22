@@ -1,22 +1,26 @@
 // Runs the built page in a real browser with an emulated headset, a pretend microphone and a stand-in for Claude.
-// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking | key | signin]
+// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking | key | signin | blender]
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import { askClaude } from "../shared/ask-claude.ts";
 import { fakeChat } from "./fake-chat.ts";
 import { createApp } from "../server/app.ts";
+import { findBlender, openWorkshop } from "../server/workshop.ts";
 import { fakeClaude } from "./fake-claude.ts";
-import { CASTLE, FOREST, NIGHT } from "./replies.ts";
+import { CASTLE, FOREST, NIGHT, OAK } from "./replies.ts";
+import { tinyModel } from "./tiny-model.ts";
 
 const shots = process.argv[2];
 async function host(thinkingMs = 0, lineMs = 0) {
   const claude = await fakeClaude((prompt) => {
     const said = prompt.slice(prompt.lastIndexOf("They just said:"));
     if (said.includes("fail")) return { text: FOREST.slice(0, 1200), stop: "refusal" };
-    return { text: said.includes("night") ? NIGHT : said.includes("castle") ? CASTLE : FOREST };
+    return { text: said.includes("night") ? NIGHT : said.includes("castle") ? CASTLE : said.includes("oak") ? OAK : FOREST };
   }, thinkingMs, lineMs);
   const app = createApp(askClaude(claude.client), "secret");
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
@@ -363,10 +367,72 @@ async function looks() {
   assert.doesNotMatch((await page.textContent("#log"))!, /drawing problem/);
 }
 
+/** Blender runs on another computer than the page. Uses real Blender where there is one. */
+async function withBlender() {
+  const { claude, url } = await host();
+  const real = await findBlender();
+  const models = createApp(null, "tools", real ? openWorkshop(real) : { make: async () => tinyModel() });
+  await new Promise<void>((ok) => models.listen(0, "127.0.0.1", ok));
+  models.unref();
+  const link = `http://127.0.0.1:${(models.address() as AddressInfo).port}/#`;
+  const page = await open();
+  const logged = (text: string) => page.waitForFunction((t) => document.getElementById("log")!.textContent!.includes(t), text, { timeout: 60_000 });
+  await page.goto(url);
+  await page.click("#blender-open");
+  await page.fill("#blender-link", `${link}guess`);
+  await page.click("#blender-connect");
+  await page.waitForFunction(() => document.getElementById("blender-problem")!.textContent!.includes("did not accept"));
+  errors.splice(0, errors.length, ...errors.filter((e) => !/40[14]/.test(e))); // the browser reports refusals itself
+  await shoot(page, "22-blender");
+  await page.fill("#blender-link", `${link}tools`);
+  await page.click("#blender-connect");
+  await logged("Blender: connected");
+  assert.equal(await page.textContent("#blender-open"), "Blender: on");
+  await page.selectOption("#look", "realistic");
+  await page.fill("#said", "an old oak");
+  await page.click("#make");
+  await status(page, "old oak spreads");
+  assert.match(claude.requests[0]!.messages[0].content, /modeling tool is connected/);
+  await logged("Blender: a tree");
+  await page.waitForTimeout(700);
+  await shoot(page, "23-model-arriving");
+  await page.waitForTimeout(3500);
+  await shoot(page, "24-model");
+  await page.selectOption("#look", "cartoon");
+  await page.waitForTimeout(1500);
+  await shoot(page, "25-model-cartoon");
+
+  const saving = page.waitForEvent("download");
+  await page.click("#share");
+  const copy = await readFile(await (await saving).path());
+  const site = createServer((_, res) => void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(copy));
+  await new Promise<void>((ok) => site.listen(0, "127.0.0.1", ok));
+  site.unref();
+  const other = await open();
+  await other.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+  assert.equal(await other.evaluate(() => Object.keys(JSON.parse(document.getElementById("models")!.textContent!)).length), 1);
+  await other.waitForTimeout(4000);
+  await shoot(other, "26-model-copy");
+  assert.ok(await other.isHidden("#caption"));
+  await other.close();
+
+  // The link is remembered, and a server that has gone away only costs the detail.
+  models.closeAllConnections();
+  models.close();
+  await page.reload();
+  await logged("cannot be reached");
+  errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("ERR_CONNECTION_REFUSED")));
+  await page.fill("#said", "an old oak");
+  await page.click("#make");
+  await status(page, "old oak spreads");
+  assert.doesNotMatch(claude.requests[1]!.messages[0].content, /modeling tool is connected/);
+  assert.equal(await page.textContent("#blender-open"), "Blender");
+}
+
 try {
   const only = process.argv[3];
   // One at a time: software drawing is slow, and sharing it makes the timing unreliable.
-  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking, key: ownKey, signin: signIn })) {
+  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking, key: ownKey, signin: signIn, blender: withBlender })) {
     if (!only || only === name) await check();
   }
   assert.deepEqual(errors, []);

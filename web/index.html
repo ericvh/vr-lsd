@@ -19,6 +19,7 @@
       <option value="realistic">Realistic</option>
     </select>
     <button id="ai-open" hidden>Choose an AI</button>
+    <button type="button" id="blender-open" hidden>Blender</button>
     <button type="button" id="share">Share a copy</button>
     <button id="enter" hidden>Enter in VR</button>
   </div>
@@ -78,11 +79,31 @@
       </label>
     </div>
     <p id="ai-problem" role="status"></p>
-    <div id="ai-buttons">
+    <div id="ai-buttons" class="buttons">
       <button type="button" id="ai-forget" hidden>Remove key</button>
       <button type="button" id="ai-cancel">Close</button>
       <button type="button" id="ai-back" hidden>Back</button>
       <button id="ai-next" hidden>Test it</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="blender" aria-labelledby="blender-title">
+  <form id="blender-form">
+    <h2 id="blender-title">Detailed models from Blender</h2>
+    <p>Blender on your own computer can make detailed trees, rocks and mountains. This is optional: without it, everything is built from simpler shapes.</p>
+    <ol>
+      <li>On that computer, run <b>npm run blender</b> in this project's folder.</li>
+      <li>Copy the link it prints and paste it here.</li>
+    </ol>
+    <label>Blender link
+      <input id="blender-link" type="url" required autocomplete="off" spellcheck="false" placeholder="https://….trycloudflare.com/#…">
+      <small>It is saved in this browser. Anyone with the link can make models on that computer while it runs.</small>
+    </label>
+    <p id="blender-problem" role="status"></p>
+    <div class="buttons">
+      <button type="button" id="blender-forget" hidden>Remove link</button>
+      <button type="button" id="blender-close">Close</button>
+      <button id="blender-connect">Connect</button>
     </div>
   </form>
 </dialog>

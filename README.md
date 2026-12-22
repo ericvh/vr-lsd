@@ -27,6 +27,26 @@ After each request, the page shows the tokens it used, about what it cost, and t
 
 `npm start` runs the server for this computer only.
 
+## Detailed models from Blender
+
+This is optional. With [Blender](https://www.blender.org) running on a computer of yours, a standout tree, rock or mountain first appears in simple shapes, then turns into a detailed model a few seconds later. Without Blender, everything still works and stays in simple shapes.
+
+On a Mac:
+
+```sh
+brew install --cask blender
+brew install cloudflared
+npm run blender
+```
+
+It prints a link. In the app, press **Blender** at the top, paste the whole link and press **Connect**. The link is saved in that browser. It changes each time the server starts, and anyone who has it can make models on that computer until you press Ctrl+C.
+
+`npm run headset` does this by itself: if Blender is installed, its page is already connected.
+
+The AI only picks a builder and its settings, such as a height or a color. It never sends code. The builders are in `blender/build.py`, the settings they take are in `shared/models.ts`, and Blender gets none of the server's keys. Models are not drawn in the wireframe look, or when all of them together pass 300,000 triangles. A view-only copy carries its models inside the file, at about 1.4 MB for each tree.
+
+If Blender is somewhere unusual, set `BLENDER` to its full path.
+
 ## Choosing the AI
 
 On a first visit the page walks you through connecting an AI: pick one, sign in or paste a key, test it, and choose a model. **Just look around** skips this. The **AI** button at the top opens the same steps later. The choice is for this browser only:

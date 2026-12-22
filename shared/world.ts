@@ -1,16 +1,11 @@
 // The saved world format and the only changes anyone, Claude included, can make to it.
 // Nothing here knows about browsers or three.js, so a future app can reuse it as is.
 import { z } from "zod";
-
-z.config({ jitless: true }); // the page forbids code made from text, which zod would otherwise try
+import { clamped, color, vec3 } from "./checks.ts";
+import { ModelSchema } from "./models.ts";
 
 export const LIMITS = { objects: 200, parts: 24, copies: 150, instances: 6000, opsPerRequest: 60 };
 
-const clamped = (min: number, max: number) =>
-  z.number().transform((n) => Math.min(max, Math.max(min, n)));
-const vec3 = (min: number, max: number) =>
-  z.tuple([clamped(min, max), clamped(min, max), clamped(min, max)]);
-const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 
 const vec2 = (min: number, max: number) => z.tuple([clamped(min, max), clamped(-200, 200)]);
@@ -89,6 +84,8 @@ export const ThingSchema = z.object({
   motion: MotionSchema.default("none"),
   /** A rough outline that the finished thing will replace. */
   draft: z.boolean().default(false),
+  /** A detailed model to show in place of the parts, once a Blender server has made it. */
+  model: ModelSchema.optional(),
 });
 
 const SketchSchema = ThingSchema.extend({
@@ -118,6 +115,7 @@ export const OpSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("sketch"), thing: SketchSchema }),
   z.object({ op: z.literal("add"), thing: ThingSchema }),
   z.object({ op: z.literal("detail"), id, parts: z.array(PartSchema).min(1).max(LIMITS.parts) }),
+  z.object({ op: z.literal("model"), id, model: ModelSchema }),
   z.object({ op: z.literal("style"), style: StyleSchema }),
   z.object({
     op: z.literal("change"),
@@ -209,6 +207,8 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       if (tint !== undefined || glow !== undefined) {
         next.parts = next.parts.map((p) => ({ ...p, color: tint ?? p.color, glow: glow ?? p.glow }));
       }
+      // The model would hide these changes.
+      if (tint !== undefined || glow !== undefined || op.parts) delete next.model;
       const things = world.things.map((t) => (t === old ? next : t));
       if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
       return { world: { ...world, things } };
@@ -220,6 +220,11 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       const things = world.things.map((t) => (t === old ? { ...old, parts } : t));
       if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
       return { world: { ...world, things } };
+    }
+    case "model": {
+      const old = world.things.find((t) => t.id === op.id);
+      if (!old) return { error: `There is nothing called "${op.id}" here.` };
+      return { world: { ...world, things: world.things.map((t) => (t === old ? { ...old, model: op.model } : t)) } };
     }
     case "style":
       return { world: { ...world, style: op.style } };

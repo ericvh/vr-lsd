@@ -79,3 +79,11 @@ export const CASTLE = lines(
   },
   { say: "A castle stands ahead." },
 );
+
+/** A thing that also asks Blender for a detailed model. */
+export const OAK = [
+  { op: "sketch", thing: { id: "old-oak", name: "old oak", at: [0, 0, -9], parts: [{ shape: "cone", size: [5, 6, 5], at: [0, 3, 0] }] } },
+  { op: "add", thing: { id: "old-oak", name: "old oak", at: [0, 0, -9], parts: [part("cylinder", [0.8, 3, 0.8], [0, 1.5, 0], "#5a4433"), part("sphere", [5, 3, 5], [0, 4.4, 0], "#5f7f35")] } },
+  { op: "model", id: "old-oak", model: { make: "tree", seed: 7, height: 6, age: 0.9, gnarl: 0.6, spread: 0.8, leaves: 0.9 } },
+  { say: "An old oak spreads its branches." },
+].map((x) => JSON.stringify(x)).join("\n");

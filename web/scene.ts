@@ -1,6 +1,8 @@
 // Draws a world. The only file that would be replaced by a native app's own renderer.
 import * as THREE from "three";
 import type { Part, Sky, Style, Thing, Vec3, World } from "../shared/world.ts";
+import { modelKey } from "../shared/models.ts";
+import type { Drawn } from "./models.ts";
 import { drawFromPoints, fromPoints, grown, isOpen } from "./shapes.ts";
 
 const RAD = Math.PI / 180;
@@ -27,6 +29,7 @@ const SHAPES: Record<Style, ReturnType<typeof shapes>> = {
   realistic: shapes(36, 24),
 };
 const OUTLINE = 0.022; // meters of ink around cartoon shapes
+const MODEL_TRIANGLES = 300_000; // for all detailed models together, which a standalone headset can still draw
 const FADE_SECONDS = 1.6; // how long a sketch lingers while the finished thing fills it in
 
 interface Copy {
@@ -38,6 +41,8 @@ interface Copy {
 }
 interface Built {
   thing: Thing;
+  /** The detailed model it shows in place of its parts. */
+  model: Drawn | null;
   group: THREE.Group;
   copies: Copy[];
   meshes: THREE.InstancedMesh[];
@@ -285,6 +290,12 @@ export class WorldScene {
     this.#ground.receiveShadow = true;
   }
 
+  #models = new Map<string, Drawn>();
+  /** Makes a detailed model available. Things that want it use it from the next show(). */
+  addModel(key: string, model: Drawn) {
+    this.#models.set(key, model);
+  }
+
   /** Make the scene match the world. Untouched things keep their objects and their motion. */
   show(world: World, now: number) {
     const restyled = world.style !== this.#style;
@@ -292,13 +303,23 @@ export class WorldScene {
     this.#style = world.style;
     this.#gridTarget = !world.things.length ? 1 : world.style === "wireframe" ? 0.5 : world.style === "realistic" ? 0 : 0.15;
     const keep = new Set<string>();
+    let room = world.style === "wireframe" ? 0 : MODEL_TRIANGLES; // a wireframe of so many triangles is only a blur
     for (const thing of world.things) {
       keep.add(thing.id);
       const old = this.#things.get(thing.id);
-      if (old?.thing === thing && !restyled) continue;
+      let model = (thing.model && !thing.draft && this.#models.get(modelKey(thing.model))) || null;
+      const cost = model ? model.triangles * (thing.scatter?.count ?? 1) : 0;
+      if (cost > room) model = null;
+      else room -= cost;
+      if (old?.thing === thing && old.model === model && !restyled) continue;
       const filling = old?.thing.draft && !thing.draft;
-      this.#things.set(thing.id, this.#build(thing, now, filling ? undefined : old?.partBorn));
-      if (old && filling) this.#fading.push({ built: old, since: now });
+      const arriving = model !== null && old !== undefined && !old.model && !restyled;
+      this.#things.set(thing.id, this.#build(thing, now, filling || arriving ? undefined : old?.partBorn, model));
+      if (old && arriving && !filling) {
+        // The parts turn back into a sketch, which fades as the model grows through it.
+        this.#fading.push({ built: this.#build({ ...thing, draft: true }, now, thing.parts.map(() => -100)), since: now });
+        this.#discard(old);
+      } else if (old && filling) this.#fading.push({ built: old, since: now });
       else if (old) this.#discard(old);
     }
     for (const [id, built] of this.#things) {
@@ -400,15 +421,16 @@ export class WorldScene {
     });
   }
 
-  #build(thing: Thing, now: number, births: number[] = []): Built {
+  #build(thing: Thing, now: number, births: number[] = [], model: Drawn | null = null): Built {
     const style = this.#style ?? "cartoon";
     const group = new THREE.Group();
     group.position.set(...thing.at);
     group.rotation.y = thing.turn * RAD;
     group.scale.setScalar(thing.scale);
     const copies = layOut(thing);
-    const built: Built = { thing, group, copies, meshes: [], offsets: [], ownShapes: [], partOf: [], partBorn: [], halos: [], settled: false };
-    thing.parts.forEach((part, index) => {
+    const built: Built = { thing, model, group, copies, meshes: [], offsets: [], ownShapes: [], partOf: [], partBorn: [], halos: [], settled: false };
+    if (model) this.#buildModel(built, model, style, births[0] ?? now);
+    else thing.parts.forEach((part, index) => {
       built.partBorn.push(births[index] ?? now + (index - births.length) * (thing.draft ? 0.05 : 0.13));
       const plain = !thing.draft && style !== "wireframe";
       const [rx, ry, rz] = part.rotate;
@@ -469,6 +491,26 @@ export class WorldScene {
     this.scene.add(group);
     this.#pose(built, now);
     return built;
+  }
+
+  #buildModel(built: Built, model: Drawn, style: Style, born: number) {
+    built.partBorn.push(born);
+    const draw = (shape: THREE.BufferGeometry, material: THREE.Material, shadows: boolean) => {
+      const mesh = new THREE.InstancedMesh(shape, material, built.copies.length);
+      mesh.userData.thingId = built.thing.id;
+      mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = shadows;
+      built.group.add(mesh);
+      built.meshes.push(mesh);
+      built.partOf.push(0);
+      built.offsets.push([new THREE.Matrix4()]);
+    };
+    for (const { shape, thin } of model.pieces) {
+      const common = { vertexColors: true, side: thin ? THREE.DoubleSide : THREE.FrontSide };
+      draw(shape, style === "cartoon" ? new THREE.MeshToonMaterial({ ...common, gradientMap: this.#bands }) : new THREE.MeshStandardMaterial({ ...common, roughness: 0.9 }), true);
+    }
+    if (style !== "cartoon") return;
+    for (const shape of model.ink(OUTLINE / built.thing.scale)) draw(shape, new THREE.MeshBasicMaterial({ color: 0x1a140f, side: THREE.BackSide }), false);
   }
 
   #discard(built: Built) {

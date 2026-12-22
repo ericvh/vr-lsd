@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build && vite build --mode viewer",
     "start": "node server/main.ts",
     "headset": "node server/main.ts --tunnel",
+    "blender": "node server/main.ts --blender --tunnel",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser.ts",
     "build:preview": "tsc --noEmit && vite build --mode artifact && vite build --mode viewer --outDir ../dist-preview",
