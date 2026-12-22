@@ -1,9 +1,11 @@
 // Runs the built page in a real browser with an emulated headset, a pretend microphone and a stand-in for Claude.
-// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking]
+// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking | key]
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { askClaude } from "../shared/ask-claude.ts";
+import { fakeChat } from "./fake-chat.ts";
 import { createApp } from "../server/app.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { CASTLE, FOREST, NIGHT } from "./replies.ts";
@@ -15,7 +17,7 @@ async function host(thinkingMs = 0, lineMs = 0) {
     if (said.includes("fail")) return { text: FOREST.slice(0, 1200), stop: "refusal" };
     return { text: said.includes("night") ? NIGHT : said.includes("castle") ? CASTLE : FOREST };
   }, thinkingMs, lineMs);
-  const app = createApp(claude.client, "secret");
+  const app = createApp(askClaude(claude.client), "secret");
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   app.unref();
   return { claude, url: `http://127.0.0.1:${(app.address() as AddressInfo).port}/#secret` };
@@ -54,7 +56,7 @@ async function onScreen() {
   await page.mouse.click(40, 215);
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
-  await status(page, "Claude is thinking");
+  await status(page, "Thinking");
   assert.ok(await page.isVisible("#bar"));
   await page.waitForTimeout(500);
   await shoot(page, "6-working");
@@ -129,7 +131,7 @@ async function inHeadset() {
     w.headset.controllers.right.updateButtonValue("trigger", 0);
     setTimeout(() => w.hear(["chatting to someone else", true], ["put a glowing forest over there", true]), 200);
   });
-  await status(vr, "Claude is thinking");
+  await status(vr, "Thinking");
   await vr.waitForTimeout(400);
   await shoot(vr, "7-headset-working");
   await status(vr, "glowing forest is growing");
@@ -195,6 +197,68 @@ async function walking() {
   assert.ok((await ask("night far away")).at[2]! > 20, "running must cover ground");
 }
 
+/** No server passcode: choose an AI, enter a key, build, reload, and remove the key. */
+async function ownKey() {
+  const { claude, url } = await host();
+  const chat = await fakeChat(() => ({ text: FOREST }));
+  const site = url.replace("#secret", "");
+  const page = await open();
+  await page.route("https://api.anthropic.com/**", async (route) => {
+    const sent = route.request();
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (sent.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (sent.headers().authorization !== "Bearer sk-good") return route.fulfill({ status: 401, headers, json: { type: "error", error: { type: "authentication_error", message: "no" } } });
+    if (sent.url().includes("/v1/models")) return route.fulfill({ headers, json: { data: [{ id: "claude-opus-5-6" }] } });
+    const reply = await fetch(claude.client.baseURL + "/v1/messages?beta=true", { method: "POST", body: sent.postData() });
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: await reply.text() });
+  });
+  await page.goto(site);
+  await page.fill("#said", "put a glowing forest over there");
+  await page.click("#make");
+  await page.waitForSelector("#ai[open]");
+  assert.equal(await page.locator('#ai-who [value="server"]').count(), 0);
+  await page.fill("#ai-key", "sk-bad");
+  await page.click("#ai-connect");
+  await page.waitForFunction(() => document.getElementById("ai-problem")!.textContent!.includes("did not accept"));
+  errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("401"))); // the browser reports the refused key itself
+  await shoot(page, "14-ai");
+  await page.fill("#ai-key", "sk-good");
+  await page.click("#ai-connect");
+  await page.waitForSelector("#ai:not([open])", { state: "attached" });
+  assert.equal(await page.textContent("#ai-open"), "AI: Claude");
+  await page.fill("#said", "put a glowing forest over there");
+  await page.click("#make");
+  await status(page, "glowing forest is growing");
+  assert.match((await page.textContent("#spent"))!, /4,500 tokens, about \$0\.034/);
+  // Their own server, chosen beside the Claude key.
+  await page.click("#ai-open");
+  await page.selectOption("#ai-who", "own");
+  await page.fill("#ai-url", chat.url);
+  await page.click("#ai-connect");
+  await page.waitForFunction(() => document.getElementById("ai-problem")!.textContent!.includes("Choose a model: small, large"));
+  await page.fill("#ai-model", "small");
+  await shoot(page, "15-own-server");
+  await page.click("#ai-connect");
+  await page.waitForSelector("#ai:not([open])", { state: "attached" });
+  await page.fill("#said", "another forest");
+  await page.click("#make");
+  await page.waitForFunction(() => document.querySelectorAll("#requests tr").length === 4);
+  assert.equal(chat.requests[0]!.model, "small");
+  assert.equal(chat.requests[0]!.authorization, undefined);
+  assert.equal(claude.requests.length, 1);
+  assert.doesNotMatch(chat.requests[0]!.messages[1].content, /sk-good/);
+  assert.doesNotMatch((await page.textContent("#log"))!, /sk-good/);
+  await page.reload();
+  assert.equal(await page.textContent("#ai-open"), "AI: Your server");
+  await page.click("#ai-open");
+  await page.selectOption("#ai-who", "claude");
+  assert.equal(await page.inputValue("#ai-key"), "sk-good");
+  await page.click("#ai-forget");
+  assert.equal(await page.inputValue("#ai-key"), "");
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })), /sk-good/);
+  chat.close();
+}
+
 /** The same castle in each look, chosen from the menu without asking Claude again. */
 async function looks() {
   const { claude, url } = await host();
@@ -215,7 +279,7 @@ async function looks() {
 try {
   const only = process.argv[3];
   // One at a time: software drawing is slow, and sharing it makes the timing unreliable.
-  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking })) {
+  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking, key: ownKey })) {
     if (!only || only === name) await check();
   }
   assert.deepEqual(errors, []);

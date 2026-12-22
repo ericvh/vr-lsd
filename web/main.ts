@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { applyOp, emptyWorld, finishDrafts, StyleSchema, WorldSchema, type Vec3, type World } from "../shared/world.ts";
-import { previewBuilder, serverBuilder, type Builder } from "./claude.ts";
+import { directBuilder, previewBuilder, serverBuilder, type Builder } from "./claude.ts";
+import { setUpConnections } from "./connect.ts";
 import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
 import { Panel } from "./panel.ts";
@@ -83,7 +84,7 @@ $("look").onchange = () => {
 };
 
 $("share").onclick = async () => {
-  if (!$("bar").hidden) return tell("Wait until Claude is done, then share.");
+  if (!$("bar").hidden) return tell("Wait until it is finished building, then share.");
   if (!world.things.length) return tell("Make something first, then share it.");
   tell(await shareCopy(world));
 };
@@ -172,20 +173,23 @@ function account(said: string, usage: Usage) {
   log(`used: ${usage.read} read (${usage.cached} from cache), ${usage.wrote} written${usage.cost === null ? "" : `, about ${dollars(usage.cost)}`}${usage.estimated ? ", estimated" : ""}`);
   const total = addUsage(spent.map((s) => s.usage));
   $("spent").textContent = `Last: ${describeUsage(usage)}. Total: ${describeUsage(total)}`;
+  const priced = spent.some((s) => s.usage.cost !== null);
   const row = (kind: "td" | "th", ...cells: string[]) => {
     const tr = document.createElement("tr");
     for (const text of cells) tr.append(Object.assign(document.createElement(kind), { textContent: text }));
     return tr;
   };
-  const cells = (u: Usage) => [u.read.toLocaleString("en-US"), u.wrote.toLocaleString("en-US"), ...(u.estimated ? [] : [u.cost === null ? "unknown" : dollars(u.cost)])];
+  const cells = (u: Usage) => [u.read.toLocaleString("en-US"), u.wrote.toLocaleString("en-US"), ...(priced ? [u.cost === null ? "unknown" : dollars(u.cost)] : [])];
   $("requests").replaceChildren(
-    row("th", "Request", "Read", "Written", ...(total.estimated ? [] : ["Cost"])),
+    row("th", "Request", "Read", "Written", ...(priced ? ["Cost"] : [])),
     ...spent.map((s) => row("td", s.said, ...cells(s.usage))).reverse(),
     row("th", "Total", ...cells(total)),
   );
-  $("fine-print").textContent = total.estimated
+  $("fine-print").textContent = PREVIEW
     ? "These are estimates from the length of the text. claude.ai does not tell this page the real counts, and Claude's thinking is left out. It counts toward your Claude plan's limits."
-    : "Token counts come from Claude. Costs use list prices, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
+    : total.estimated
+      ? "Some of these are estimates from the length of the text, because the AI service did not report its counts."
+      : "Token counts come from the AI service. Costs use list prices, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
   $("usage").hidden = false;
 }
 
@@ -197,7 +201,8 @@ function pointAlong(ray: THREE.Ray) {
   view.mark(pointing.at);
 }
 
-let builder: Builder;
+let builder: Builder | null = null;
+let chooseAI = () => {};
 if (PREVIEW) builder = previewBuilder();
 else {
   let passcode = decodeURIComponent(location.hash.slice(1));
@@ -207,7 +212,12 @@ else {
   } catch {
     // Private browsing can refuse storage. The link still works until it is reloaded.
   }
-  builder = serverBuilder(passcode);
+  chooseAI = setUpConnections(passcode !== "", (choice, label) => {
+    builder = choice === null ? null : choice === "server" ? serverBuilder(passcode) : directBuilder(choice);
+    $("ai-open").textContent = choice === null ? "Choose an AI" : `AI: ${label}`;
+    log(choice === null ? "no AI chosen" : `AI: ${label}${choice === "server" ? "" : `, ${choice.model}`}`);
+  });
+  $("ai-open").hidden = false;
 }
 
 const STAGE: Record<string, string> = { sketch: "Sketching", detail: "Adding detail" };
@@ -218,6 +228,12 @@ let line: Promise<void> = Promise.resolve();
 function ask(said: string) {
   const text = said.trim().slice(0, 1000);
   if (!text) return;
+  if (!builder) {
+    if (renderer.xr.isPresenting) return tell("Leave VR and press Choose an AI first, so something can build your world.");
+    tell("First choose which AI builds your world.");
+    return chooseAI();
+  }
+  const using = builder;
   readHead();
   const flat = forward.clone().setY(0);
   if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
@@ -230,25 +246,26 @@ function ask(said: string) {
     }
   }
   const where = { standing: [eye.x, 0, eye.z] as Vec3, facing: flat.normalize().toArray() as Vec3, spot: pointing };
-  line = line.then(() => run(text, where));
+  line = line.then(() => run(using, text, where));
 }
 
-async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: typeof pointing }) {
+async function run(using: Builder, said: string, where: { standing: Vec3; facing: Vec3; spot: typeof pointing }) {
   const before = world;
   const started = performance.now();
   const since = () => `${((performance.now() - started) / 1000).toFixed(1)}s`;
   let changes = 0;
   let answer = "";
   let problem = "";
+  let unusable = false;
   let usage: Usage | null = null;
   log(`asked: "${said}"`);
   const ahead = where.standing.map((v, i) => v + where.facing[i]! * 7) as Vec3;
   const working = showWorking(where.spot?.at ?? ahead);
   const heard = `“${said.length > 70 ? `${said.slice(0, 70)}…` : said}”`;
-  working.say(`${heard} Claude is thinking…`);
+  working.say(`${heard} Thinking…`);
   let outcome: string;
   try {
-    const cutShort = await builder.speak(
+    const cutShort = await using.speak(
       {
         said,
         world,
@@ -261,8 +278,10 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
       (event) => {
         if (event.type === "say") answer = event.text;
         else if (event.type === "usage") account(said, (usage = event.usage));
-        else if (event.type === "skipped") log(`skipped: ${event.reason}`);
-        else {
+        else if (event.type === "skipped") {
+          unusable = true;
+          log(`skipped: ${event.reason}`);
+        } else {
           const result = applyOp(world, event.op);
           if ("error" in result) {
             problem = result.error;
@@ -283,6 +302,7 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
     log(`finished after ${since()}, ${changes} changes`);
     if (changes) earlier.push(said);
     if (cutShort) outcome = "That was a lot, so I stopped partway.";
+    else if (changes === 0 && !problem && unusable) outcome = "The AI answered, but not with changes I could use. Try again, or pick a stronger model.";
     else outcome = (changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way.");
   } catch (error) {
     show({ ...before, style: world.style });

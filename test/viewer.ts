@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { chromium, type Page } from "playwright-core";
+import { askClaude } from "../shared/ask-claude.ts";
 import { createApp } from "../server/app.ts";
 import { emptyWorld, WorldSchema, type World } from "../shared/world.ts";
 import { fillViewer } from "../web/share.ts";
@@ -64,7 +65,7 @@ const grown = 4000;
 
 async function makeACopy(): Promise<string> {
   const claude = await fakeClaude(() => ({ text: FOREST }), 1500);
-  const app = createApp(claude.client, "secret");
+  const app = createApp(askClaude(claude.client), "secret");
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   app.unref();
   const page = watch(await browser.newPage({ viewport: { width: 640, height: 400 } }));
@@ -74,7 +75,7 @@ async function makeACopy(): Promise<string> {
   await says("Make something first");
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
-  await says("Claude is thinking");
+  await says("Thinking");
   await page.click("#share");
   await says("glowing forest is growing");
   const saving = page.waitForEvent("download");

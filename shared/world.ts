@@ -2,6 +2,8 @@
 // Nothing here knows about browsers or three.js, so a future app can reuse it as is.
 import { z } from "zod";
 
+z.config({ jitless: true }); // the page forbids code made from text, which zod would otherwise try
+
 export const LIMITS = { objects: 200, parts: 24, copies: 150, instances: 6000, opsPerRequest: 60 };
 
 const clamped = (min: number, max: number) =>

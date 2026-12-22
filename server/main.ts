@@ -1,13 +1,25 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
+import { askChat } from "../shared/ask.ts";
+import { askClaude } from "../shared/ask-claude.ts";
 import { createApp } from "./app.ts";
 
 const port = Number(process.env.PORT) || 8787;
 const passcode = process.env.PASSCODE || randomBytes(9).toString("base64url");
 const tunnel = process.argv.includes("--tunnel");
 
-createApp(new Anthropic(), passcode).listen(port, tunnel ? "127.0.0.1" : process.env.HOST || "127.0.0.1", () => {
+const { WORLD_MODEL: model, WORLD_EFFORT: effort, WORLD_API_URL: url, WORLD_API_KEY: key = "" } = process.env;
+if (url && !model) {
+  console.error("Set WORLD_MODEL to the name of the model at WORLD_API_URL.");
+  process.exit(1);
+}
+const ask =
+  url && model
+    ? askChat({ name: "The server's AI", url, key, model, effort, priced: false })
+    : askClaude(new Anthropic(), { model: model || undefined, effort, whose: "The server's" });
+
+createApp(ask, passcode).listen(port, tunnel ? "127.0.0.1" : process.env.HOST || "127.0.0.1", () => {
   console.log(`On this computer: http://localhost:${port}/#${passcode}`);
   if (tunnel) openTunnel();
 });
@@ -26,7 +38,7 @@ function openTunnel() {
     if (!url) return;
     found = true;
     console.log(`On the headset:   ${url}/#${passcode}`);
-    console.log("Anyone with that full link can spend your Claude credit. It stops working when you press Ctrl+C.");
+    console.log("Anyone with that full link can use your AI account. It stops working when you press Ctrl+C.");
   });
   child.on("error", () => {
     console.error("cloudflared is not installed. On a Mac: brew install cloudflared");

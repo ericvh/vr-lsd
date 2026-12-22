@@ -18,6 +18,7 @@
       <option value="cartoon" selected>Cartoon</option>
       <option value="realistic">Realistic</option>
     </select>
+    <button id="ai-open" hidden>Choose an AI</button>
     <button type="button" id="share">Share a copy</button>
     <button id="enter" hidden>Enter in VR</button>
   </div>
@@ -44,6 +45,42 @@
     <button type="button" id="copy">Copy notes</button>
   </details>
 </main>
+<dialog id="ai" aria-labelledby="ai-title">
+  <form id="ai-form">
+    <h2 id="ai-title">Choose who builds your world</h2>
+    <label>AI
+      <select id="ai-who">
+        <option value="server">This page's server</option>
+        <option value="claude">Claude</option>
+        <option value="openai">OpenAI</option>
+        <option value="gemini">Gemini</option>
+        <option value="own">My own server</option>
+      </select>
+    </label>
+    <div id="ai-fields">
+      <label id="ai-address">Address
+        <input id="ai-url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://my-server.example/v1">
+        <small>For servers that use OpenAI's format, such as Ollama, LM Studio, vLLM and llama.cpp.</small>
+      </label>
+      <label>API key
+        <input id="ai-key" type="password" autocomplete="off" spellcheck="false">
+        <small id="ai-key-note"></small>
+      </label>
+      <label>Model
+        <input id="ai-model" list="ai-models" autocomplete="off" spellcheck="false">
+        <datalist id="ai-models"></datalist>
+      </label>
+      <label class="tick"><input id="ai-keep" type="checkbox" checked> Remember on this device</label>
+      <p id="ai-where"></p>
+    </div>
+    <p id="ai-problem" role="status"></p>
+    <div id="ai-buttons">
+      <button type="button" id="ai-forget" hidden>Remove key</button>
+      <button type="button" id="ai-cancel">Cancel</button>
+      <button id="ai-connect">Use this</button>
+    </div>
+  </form>
+</dialog>
 <script type="module" src="./main.ts"></script>
 </body>
 </html>

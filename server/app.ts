@@ -1,12 +1,11 @@
-// The web server: hosts the built page and the one endpoint that talks to Claude.
+// The web server: hosts the built page and the one endpoint that talks to the AI.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type Anthropic from "@anthropic-ai/sdk";
 import { RequestSchema } from "../shared/prompt.ts";
-import { speak, type ServerEvent } from "./speak.ts";
+import type { Ask, AskEvent } from "../shared/ask.ts";
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const TYPES: Record<string, string> = {
@@ -20,7 +19,7 @@ const MAX_AT_ONCE = 3;
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
-export function createApp(client: Anthropic, passcode: string) {
+export function createApp(ask: Ask, passcode: string) {
   let running = 0;
 
   async function handleSpeak(req: IncomingMessage, res: ServerResponse) {
@@ -51,7 +50,7 @@ export function createApp(client: Anthropic, passcode: string) {
         "x-accel-buffering": "no",
       });
       res.flushHeaders();
-      for await (const event of speak(client, parsed.data, gone.signal)) {
+      for await (const event of ask(parsed.data, gone.signal)) {
         res.write(JSON.stringify(event) + "\n");
       }
       res.end();
@@ -100,7 +99,7 @@ export function createApp(client: Anthropic, passcode: string) {
 }
 
 function sendError(res: ServerResponse, status: number, message: string) {
-  const event: ServerEvent = { type: "error", message };
+  const event: AskEvent = { type: "error", message };
   res.writeHead(status, { "content-type": "application/x-ndjson" });
   res.end(JSON.stringify(event) + "\n");
 }

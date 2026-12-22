@@ -31,6 +31,19 @@ const oneDocument = (name: string, locked: boolean): Plugin => ({
   },
 });
 
+/** The page can hold API keys, so only its own scripts may run in it. It may still call any AI server. */
+const onlyOwnScripts: Plugin = {
+  name: "only-own-scripts",
+  apply: "build",
+  transformIndexHtml: (html, { filename }) =>
+    filename.endsWith("index.html")
+      ? html.replace(
+          '<meta charset="utf-8">',
+          `$&\n<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http:; object-src 'none'; base-uri 'none'">`,
+        )
+      : html,
+};
+
 // "vite build" makes the site the server hosts.
 // "vite build --mode artifact" makes the claude.ai preview, which loads three.js from a CDN.
 // "vite build --mode viewer" adds viewer.html to either one: the empty shared copy, with everything inside it.
@@ -40,7 +53,7 @@ export default defineConfig(({ mode }) => {
   return {
     root: "web",
     base: "./",
-    plugins: preview ? [oneDocument("index.html", false)] : viewer ? [oneDocument("viewer.html", true)] : [],
+    plugins: preview ? [oneDocument("index.html", false)] : viewer ? [oneDocument("viewer.html", true)] : [onlyOwnScripts],
     // Shared copies need the built viewer, so in development it comes from the server's last build.
     server: { proxy: { "/api": "http://localhost:8787", "/viewer.html": "http://localhost:8787" } },
     build: {
