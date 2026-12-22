@@ -1,6 +1,7 @@
 // Runs the built page in a real browser with an emulated headset, a pretend microphone and a stand-in for Claude.
-// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking | key]
+// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking | key | signin]
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -212,19 +213,38 @@ async function ownKey() {
     const reply = await fetch(claude.client.baseURL + "/v1/messages?beta=true", { method: "POST", body: sent.postData() });
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: await reply.text() });
   });
+  const choose = (who: string) => page.click(`#ai-choices [value="${who}"]`);
+  const closed = () => page.waitForSelector("#ai:not([open])", { state: "attached" });
+  const title = (text: string) => page.waitForFunction((t) => document.getElementById("ai-title")!.textContent!.includes(t), text);
+  // The steps open by themselves once, can be skipped, and come back when something is asked for.
   await page.goto(site);
+  await page.waitForSelector("#ai[open]");
+  await shoot(page, "14-pick");
+  assert.equal(await page.locator('#ai-choices [value="server"]').count(), 0);
+  assert.equal(await page.textContent("#ai-cancel"), "Just look around");
+  await page.click("#ai-cancel");
+  await closed();
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("log")!.textContent!.includes("no AI chosen"));
+  assert.equal(await page.locator("#ai[open]").count(), 0);
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
   await page.waitForSelector("#ai[open]");
-  assert.equal(await page.locator('#ai-who [value="server"]').count(), 0);
+  await choose("claude");
+  assert.match((await page.getAttribute("#ai-keys", "href"))!, /^https:\/\/platform\.claude\.com/);
   await page.fill("#ai-key", "sk-bad");
-  await page.click("#ai-connect");
+  await page.click("#ai-next");
   await page.waitForFunction(() => document.getElementById("ai-problem")!.textContent!.includes("did not accept"));
   errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("401"))); // the browser reports the refused key itself
-  await shoot(page, "14-ai");
+  await shoot(page, "15-key");
   await page.fill("#ai-key", "sk-good");
-  await page.click("#ai-connect");
-  await page.waitForSelector("#ai:not([open])", { state: "attached" });
+  await page.click("#ai-next");
+  await title("Choose a model");
+  assert.equal(await page.inputValue("#ai-model"), "claude-opus-5-6");
+  await shoot(page, "16-model");
+  await page.click("#ai-next");
+  await closed();
+  await status(page, "Ready.");
   assert.equal(await page.textContent("#ai-open"), "AI: Claude");
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
@@ -232,14 +252,15 @@ async function ownKey() {
   assert.match((await page.textContent("#spent"))!, /4,500 tokens, about \$0\.034/);
   // Their own server, chosen beside the Claude key.
   await page.click("#ai-open");
-  await page.selectOption("#ai-who", "own");
-  await page.fill("#ai-url", chat.url);
-  await page.click("#ai-connect");
-  await page.waitForFunction(() => document.getElementById("ai-problem")!.textContent!.includes("Choose a model: small, large"));
-  await page.fill("#ai-model", "small");
-  await shoot(page, "15-own-server");
-  await page.click("#ai-connect");
-  await page.waitForSelector("#ai:not([open])", { state: "attached" });
+  await choose("own");
+  await page.fill("#ai-url", chat.url.replace("/v1", "/")); // the /v1 is easy to leave out
+  await shoot(page, "17-own-server");
+  await page.click("#ai-next");
+  await title("Choose a model");
+  assert.equal(await page.inputValue("#ai-model"), "");
+  await page.selectOption("#ai-model", "small");
+  await page.click("#ai-next");
+  await closed();
   await page.fill("#said", "another forest");
   await page.click("#make");
   await page.waitForFunction(() => document.querySelectorAll("#requests tr").length === 4);
@@ -251,12 +272,78 @@ async function ownKey() {
   await page.reload();
   assert.equal(await page.textContent("#ai-open"), "AI: Your server");
   await page.click("#ai-open");
-  await page.selectOption("#ai-who", "claude");
+  await choose("claude"); // already connected, so it goes straight to the models
+  await title("Choose a model");
+  await page.click("#ai-back");
   assert.equal(await page.inputValue("#ai-key"), "sk-good");
   await page.click("#ai-forget");
   assert.equal(await page.inputValue("#ai-key"), "");
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })), /sk-good/);
   chat.close();
+}
+
+/** Signing in to OpenRouter leaves the page and comes back, with the world still there. */
+async function signIn() {
+  const { url } = await host();
+  const site = url.replace("#secret", "");
+  const page = await open();
+  let challenge = "";
+  let refuse = true;
+  const sent: Record<string, any>[] = [];
+  await page.route("https://openrouter.ai/**", async (route) => {
+    const request = route.request();
+    const to = new URL(request.url());
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (to.pathname === "/auth") {
+      assert.equal(to.searchParams.get("code_challenge_method"), "S256");
+      challenge = to.searchParams.get("code_challenge")!;
+      const back = to.searchParams.get("callback_url")! + (refuse ? "" : "?code=once");
+      return route.fulfill({ contentType: "text/html", body: `<a id="back" href="${back}">Back</a>` });
+    }
+    if (to.pathname === "/api/v1/auth/keys") {
+      const body = request.postDataJSON();
+      assert.equal(body.code, "once");
+      assert.equal(createHash("sha256").update(body.code_verifier).digest("base64url"), challenge);
+      return route.fulfill({ headers, json: { key: "sk-or-new" } });
+    }
+    assert.equal(request.headers().authorization, "Bearer sk-or-new");
+    if (to.pathname === "/api/v1/key") return route.fulfill({ headers, json: { data: {} } });
+    if (to.pathname === "/api/v1/models") return route.fulfill({ headers, json: { data: [{ id: "acme/image-1" }, { id: "acme/one" }, { id: "anthropic/claude-opus-5.6" }] } });
+    sent.push(request.postDataJSON());
+    const chunks = [{ choices: [{ delta: { content: CASTLE }, finish_reason: "stop" }] }, { choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, cost: 0.0123 } }];
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n" });
+  });
+  await page.goto(site);
+  await page.click('#ai-choices [value="openrouter"]');
+  await shoot(page, "18-sign-in");
+  await page.click("#ai-signin");
+  await page.click("#back"); // without agreeing
+  await page.waitForFunction(() => document.getElementById("ai-problem")!.textContent!.includes("not finished"));
+  refuse = false;
+  await page.click("#ai-signin");
+  await page.click("#back");
+  await page.waitForFunction(() => document.getElementById("ai-title")!.textContent!.includes("Choose a model"));
+  assert.equal(page.url(), site);
+  assert.equal(await page.inputValue("#ai-model"), "anthropic/claude-opus-5.6");
+  assert.equal(await page.locator('#ai-model [value="acme/image-1"]').count(), 0);
+  await page.click("#ai-next");
+  await page.fill("#said", "a castle");
+  await page.click("#make");
+  await status(page, "A castle stands ahead");
+  assert.equal(sent[0]!.model, "anthropic/claude-opus-5.6");
+  assert.match((await page.textContent("#spent"))!, /\$0\.012/);
+  // Signing in again must not lose the castle.
+  await page.click("#ai-open");
+  await page.click('#ai-choices [value="openrouter"]');
+  await page.waitForFunction(() => document.getElementById("ai-title")!.textContent!.includes("Choose a model"));
+  await page.click("#ai-back");
+  await page.click("#ai-signin");
+  await page.click("#back");
+  await page.waitForFunction(() => document.getElementById("ai-title")!.textContent!.includes("Choose a model"));
+  await page.click("#ai-next");
+  await status(page, "Ready. Say or type what should change");
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /verifier|world-aside/);
 }
 
 /** The same castle in each look, chosen from the menu without asking Claude again. */
@@ -279,7 +366,7 @@ async function looks() {
 try {
   const only = process.argv[3];
   // One at a time: software drawing is slow, and sharing it makes the timing unreliable.
-  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking, key: ownKey })) {
+  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking, key: ownKey, signin: signIn })) {
     if (!only || only === name) await check();
   }
   assert.deepEqual(errors, []);

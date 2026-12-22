@@ -47,37 +47,42 @@
 </main>
 <dialog id="ai" aria-labelledby="ai-title">
   <form id="ai-form">
-    <h2 id="ai-title">Choose who builds your world</h2>
-    <label>AI
-      <select id="ai-who">
-        <option value="server">This page's server</option>
-        <option value="claude">Claude</option>
-        <option value="openai">OpenAI</option>
-        <option value="gemini">Gemini</option>
-        <option value="own">My own server</option>
-      </select>
-    </label>
-    <div id="ai-fields">
+    <h2 id="ai-title" tabindex="-1"></h2>
+    <div id="ai-pick">
+      <p>You say what should be there, and an AI of your choice makes it. You can change this at any time.</p>
+      <div id="ai-choices"></div>
+    </div>
+    <div id="ai-fields" hidden>
+      <button type="button" id="ai-signin">Sign in with OpenRouter</button>
+      <ol id="ai-steps">
+        <li><a id="ai-keys" target="_blank" rel="noreferrer"></a>. It opens in a new tab.</li>
+        <li>Make a new key just for this page, with a low spending limit if it offers one.</li>
+        <li>Copy the key and come back here.</li>
+      </ol>
       <label id="ai-address">Address
         <input id="ai-url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://my-server.example/v1">
-        <small>For servers that use OpenAI's format, such as Ollama, LM Studio, vLLM and llama.cpp.</small>
+        <small>It must use OpenAI's chat format, as Ollama, LM Studio, vLLM, llama.cpp and many agents do.</small>
       </label>
-      <label>API key
+      <label><span id="ai-key-label"></span>
         <input id="ai-key" type="password" autocomplete="off" spellcheck="false">
-        <small id="ai-key-note"></small>
-      </label>
-      <label>Model
-        <input id="ai-model" list="ai-models" autocomplete="off" spellcheck="false">
-        <datalist id="ai-models"></datalist>
+        <small id="ai-paste">On Vision Pro, copy the key on your Mac or iPhone and paste it here. They share a clipboard when they use the same Apple Account.</small>
       </label>
       <label class="tick"><input id="ai-keep" type="checkbox" checked> Remember on this device</label>
       <p id="ai-where"></p>
     </div>
+    <div id="ai-choose" hidden>
+      <label>Model
+        <select id="ai-model" required></select>
+        <input id="ai-model-name" required autocomplete="off" spellcheck="false">
+        <small id="ai-model-note"></small>
+      </label>
+    </div>
     <p id="ai-problem" role="status"></p>
     <div id="ai-buttons">
       <button type="button" id="ai-forget" hidden>Remove key</button>
-      <button type="button" id="ai-cancel">Cancel</button>
-      <button id="ai-connect">Use this</button>
+      <button type="button" id="ai-cancel">Close</button>
+      <button type="button" id="ai-back" hidden>Back</button>
+      <button id="ai-next" hidden>Test it</button>
     </div>
   </form>
 </dialog>
