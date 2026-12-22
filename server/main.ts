@@ -3,14 +3,22 @@ import { randomBytes } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { askChat } from "../shared/ask.ts";
 import { askClaude } from "../shared/ask-claude.ts";
-import { createApp } from "./app.ts";
+import { createApp, type Options } from "./app.ts";
+import { homeName, isNear, keptCertificate, keptPasscode } from "./home.ts";
 import { findBlender, openWorkshop } from "./workshop.ts";
 
 const port = Number(process.env.PORT) || 8787;
-const passcode = process.env.PASSCODE || randomBytes(9).toString("base64url");
 const tunnel = process.argv.includes("--tunnel");
+/** Let other devices on the same network connect straight to this computer. */
+const home = process.argv.includes("--home");
+/** At home, plain http instead of https, for browsers that allow it after asking. */
+const plain = process.argv.includes("--plain");
 /** Only make models, with no AI, for a page that is hosted somewhere else. */
 const onlyBlender = process.argv.includes("--blender");
+if (home && tunnel) {
+  console.error("Choose --home or --tunnel, not both.");
+  process.exit(1);
+}
 
 const { WORLD_MODEL: model, WORLD_EFFORT: effort, WORLD_API_URL: url, WORLD_API_KEY: key = "" } = process.env;
 if (url && !model && !onlyBlender) {
@@ -30,10 +38,33 @@ else if (onlyBlender) {
   process.exit(1);
 }
 
-createApp(ask, passcode, blender ? openWorkshop(blender) : null).listen(port, tunnel ? "127.0.0.1" : process.env.HOST || "127.0.0.1", () => {
-  console.log(`${onlyBlender ? "Blender link, for a page on this computer" : "On this computer"}: http://localhost:${port}/#${passcode}`);
-  if (tunnel) openTunnel();
+// People save the address and key of a Blender server, so those have to stay the same.
+const passcode = process.env.PASSCODE || (onlyBlender || home ? await keptPasscode() : randomBytes(9).toString("base64url"));
+const name = home ? await homeName() : "localhost";
+const certificate = home && !plain ? await keptCertificate(name) : null;
+const options: Options = { secure: certificate ?? undefined, admit: home ? isNear : undefined };
+
+const app = createApp(ask, passcode, blender ? openWorkshop(blender) : null, options);
+app.on("error", (error: NodeJS.ErrnoException) => {
+  console.error(error.code === "EADDRINUSE" ? `Port ${port} is taken. Is this server already running? If not, set PORT to another number.` : error.message);
+  process.exit(1);
 });
+const ready = () => {
+  const address = `${certificate ? "https" : "http"}://${name}:${port}/`;
+  if (onlyBlender) {
+    console.log(`\nIn the app, press Blender and enter:\n  Address  ${address}\n  Key      ${passcode}\nOr paste this link as the address: ${address}#${passcode}\n`);
+  } else console.log(`${home ? "On your network" : "On this computer"}: ${address}#${passcode}`);
+  if (home) console.log("Only devices on the same network can connect. The address and key stay the same each time. Press Ctrl+C to stop.");
+  if (certificate) {
+    console.log(`${certificate.isNew ? "This certificate is new, so each headset has to trust it once" : "Each headset has to trust this certificate once"}: ${certificate.file}`);
+    if (process.platform === "darwin") console.log(`To see it in Finder, for AirDrop: open -R "${certificate.file}"`);
+    console.log("How to trust it: https://github.com/ericvh/vr-lsd#trust-the-computer-once");
+  }
+  if (tunnel) openTunnel();
+};
+// Without a host it listens on every network, which is what lets other devices in.
+if (home) app.listen(port, ready);
+else app.listen(port, tunnel ? "127.0.0.1" : process.env.HOST || "127.0.0.1", ready);
 
 /** Headsets only allow immersive pages over https, so borrow a temporary https address. */
 function openTunnel() {

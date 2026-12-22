@@ -1,5 +1,6 @@
 // The web server: hosts the built page and the one endpoint that talks to the AI.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,8 +22,15 @@ const MAX_AT_ONCE = 3;
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
+export interface Options {
+  /** With these it answers over https. */
+  secure?: { key: string; cert: string };
+  /** Decides by address who may connect at all. */
+  admit?: (address: string | undefined) => boolean;
+}
+
 /** Without an AI it only makes models, for pages that are hosted somewhere else. */
-export function createApp(ask: Ask | null, passcode: string, workshop: Workshop | null = null) {
+export function createApp(ask: Ask | null, passcode: string, workshop: Workshop | null = null, { secure, admit }: Options = {}) {
   let running = 0;
   const allowed = (req: IncomingMessage) => timingSafeEqual(digest(String(req.headers["x-passcode"] ?? "")), digest(passcode));
 
@@ -70,7 +78,7 @@ export function createApp(ask: Ask | null, passcode: string, workshop: Workshop 
     if (req.method === "OPTIONS") {
       return void res.writeHead(204, { "access-control-allow-headers": "content-type, x-passcode", "access-control-allow-methods": "GET, POST", "access-control-max-age": "86400" }).end();
     }
-    if (!allowed(req)) return say(401, "The Blender server did not accept that link. Copy the whole link, including the part after #.");
+    if (!allowed(req)) return say(401, "The Blender server did not accept that key. Copy the one it printed when it started.");
     // Having no Blender is normal, so asking about it is not an error.
     if (req.method === "GET") return void res.writeHead(workshop ? 200 : 204).end();
     if (!workshop) return say(404, "This server has no Blender.");
@@ -120,12 +128,12 @@ export function createApp(ask: Ask | null, passcode: string, workshop: Workshop 
     }
   }
 
-  return createServer((req, res) => {
+  const answer = (req: IncomingMessage, res: ServerResponse) => {
     const route =
       req.url === "/api/model"
         ? handleModel(req, res)
         : !ask && req.method === "GET"
-          ? Promise.resolve(void res.writeHead(200, { "content-type": "text/plain" }).end("This is a Blender server. In the app, press Blender and paste the full link that this server printed."))
+          ? Promise.resolve(void res.writeHead(200, { "content-type": "text/plain" }).end("This is a Blender server. In the app, press Blender and enter the address and key that this server printed."))
         : req.method === "POST" && req.url === "/api/speak"
         ? handleSpeak(req, res)
         : req.method === "GET"
@@ -136,7 +144,10 @@ export function createApp(ask: Ask | null, passcode: string, workshop: Workshop 
       if (!res.headersSent) sendError(res, 500, "The server had a problem.");
       else res.end();
     });
-  });
+  };
+  const server = secure ? createSecureServer(secure, answer) : createServer(answer);
+  if (admit) server.on("connection", (socket) => void (admit(socket.remoteAddress) || socket.destroy()));
+  return server;
 }
 
 function sendError(res: ServerResponse, status: number, message: string) {

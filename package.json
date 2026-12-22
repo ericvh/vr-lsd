@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build && vite build --mode viewer",
     "start": "node server/main.ts",
     "headset": "node server/main.ts --tunnel",
-    "blender": "node server/main.ts --blender --tunnel",
+    "blender": "node server/main.ts --blender --home",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser.ts",
     "build:preview": "tsc --noEmit && vite build --mode artifact && vite build --mode viewer --outDir ../dist-preview",
@@ -20,6 +20,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
+    "@peculiar/x509": "^3.1.0",
+    "reflect-metadata": "^0.2.2",
     "three": "0.187.0",
     "zod": "^4.6.7"
   },

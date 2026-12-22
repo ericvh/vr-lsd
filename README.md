@@ -29,19 +29,47 @@ After each request, the page shows the tokens it used, about what it cost, and t
 
 ## Detailed models from Blender
 
-This is optional. With [Blender](https://www.blender.org) running on a computer of yours, a standout tree, rock or mountain first appears in simple shapes, then turns into a detailed model a few seconds later. Without Blender, everything still works and stays in simple shapes.
+This is optional. With a Blender server of your own, a standout tree, rock or mountain first appears in simple shapes, then turns into a detailed model a few seconds later. Without one, or while it is off, everything still works and stays in simple shapes. Everyone who uses the app can connect their own.
 
-On a Mac:
+The headset connects straight to that computer over your own network. There is no tunnel and nothing is open to the internet.
 
-```sh
-brew install --cask blender
-brew install cloudflared
-npm run blender
-```
+1. On the computer, install [Blender](https://www.blender.org) and Node 22.18 or later, then in this project's folder:
 
-It prints a link. In the app, press **Blender** at the top, paste the whole link and press **Connect**. The link is saved in that browser. It changes each time the server starts, and anyone who has it can make models on that computer until you press Ctrl+C.
+   ```sh
+   npm install
+   npm run blender
+   ```
 
-`npm run headset` does this by itself: if Blender is installed, its page is already connected.
+2. It prints an address, a key and the place of a certificate file. [Trust that file on the headset](#trust-the-computer-once), once.
+3. In the app, press **Blender** at the top, enter the address and key, and press **Connect**. You can also paste the whole link as the address.
+
+The address and key stay the same each time, so from then on just start `npm run blender` when you want it. The app looks for it when the page opens and about every 30 seconds after that.
+
+If the address can't be found, the computer may not announce its `.local` name (Macs do; Linux needs Avahi). Give the computer a fixed address in your router and start the server with `BLENDER_ADDRESS=192.168.1.20`, using that address. If the computer's firewall asks, allow Node to accept connections.
+
+### Trust the computer once
+
+Safari only lets the app's secure page talk to an https address that the headset trusts. So the server makes its own certificate, in `.vr-lsd/trust-this-computer.cer` in your home folder. On a Mac, `open -R ~/.vr-lsd/trust-this-computer.cer` shows it in Finder.
+
+On Vision Pro:
+
+1. Send that file to the headset, for example with AirDrop from the Mac. Don't use a copy that came from anyone else.
+2. Open it, then install the profile in Settings, under General, then VPN & Device Management.
+3. In Settings, go to General, About, Certificate Trust Settings, and turn on trust for "Blender on ..." ([Apple's instructions](https://support.apple.com/102390)).
+4. To check, open the server's address in Safari. It should say "This is a Blender server" with no warning.
+
+Trusting a root certificate is a real decision: whoever holds a root's private key can pose as any website to that headset. Here that key is used once, to sign one certificate for this computer's name, and is never saved. What is left can only stand for this computer. If you stop using Blender, remove the profile from the headset. The certificate lasts a bit over two years; then, or if the computer's name changes, the server makes a new one and says so.
+
+Browsers based on Chrome 142 or later can do without the certificate: start with `npm run blender -- --plain`, enter the http address it prints, and allow access to the local network when the browser asks. The key and models then cross your network unencrypted.
+
+### On a server you host
+
+If you have a computer with its own https address, run `node server/main.ts --blender` there. It listens on `127.0.0.1:8787` for a web server such as Caddy or nginx to pass requests to; set `PORT` or `HOST` to change that. Enter your https address and the key it prints. No certificate has to be trusted on the headset.
+
+### What it can and can't do
+
+- With `npm run blender`, only devices on the same network can connect, and they need the key. On a network you share with strangers, stop it.
+- `npm run headset` is separate: it still uses a temporary public address, for the whole app including your AI. If Blender is installed, that page is already connected to it.
 
 The AI only picks a builder and its settings, such as a height or a color. It never sends code. The builders are in `blender/build.py`, the settings they take are in `shared/models.ts`, and Blender gets none of the server's keys. Models are not drawn in the wireframe look, or when all of them together pass 300,000 triangles. A view-only copy carries its models inside the file, at about 1.4 MB for each tree.
 

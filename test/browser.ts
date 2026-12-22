@@ -20,6 +20,8 @@ async function host(thinkingMs = 0, lineMs = 0) {
   const claude = await fakeClaude((prompt) => {
     const said = prompt.slice(prompt.lastIndexOf("They just said:"));
     if (said.includes("fail")) return { text: FOREST.slice(0, 1200), stop: "refusal" };
+    // Another tree, which is not one that the page already has.
+    if (said.includes("second")) return { text: OAK.replace('"seed":7', '"seed":99') };
     return { text: said.includes("night") ? NIGHT : said.includes("castle") ? CASTLE : said.includes("oak") ? OAK : FOREST };
   }, thinkingMs, lineMs);
   const app = createApp(askClaude(claude.client), "secret");
@@ -374,17 +376,20 @@ async function withBlender() {
   const models = createApp(null, "tools", real ? openWorkshop(real) : { make: async () => tinyModel() });
   await new Promise<void>((ok) => models.listen(0, "127.0.0.1", ok));
   models.unref();
-  const link = `http://127.0.0.1:${(models.address() as AddressInfo).port}/#`;
+  const { port } = models.address() as AddressInfo;
+  const address = `http://127.0.0.1:${port}/`;
   const page = await open();
   const logged = (text: string) => page.waitForFunction((t) => document.getElementById("log")!.textContent!.includes(t), text, { timeout: 60_000 });
   await page.goto(url);
   await page.click("#blender-open");
-  await page.fill("#blender-link", `${link}guess`);
+  await page.fill("#blender-address", address);
+  await page.fill("#blender-key", "guess");
   await page.click("#blender-connect");
   await page.waitForFunction(() => document.getElementById("blender-problem")!.textContent!.includes("did not accept"));
   errors.splice(0, errors.length, ...errors.filter((e) => !/40[14]/.test(e))); // the browser reports refusals itself
   await shoot(page, "22-blender");
-  await page.fill("#blender-link", `${link}tools`);
+  await page.fill("#blender-address", `${address}#tools`); // the whole link, as the server prints it
+  assert.deepEqual([await page.inputValue("#blender-address"), await page.inputValue("#blender-key")], [address, "tools"]);
   await page.click("#blender-connect");
   await logged("Blender: connected");
   assert.equal(await page.textContent("#blender-open"), "Blender: on");
@@ -416,17 +421,37 @@ async function withBlender() {
   assert.ok(await other.isHidden("#caption"));
   await other.close();
 
-  // The link is remembered, and a server that has gone away only costs the detail.
+  // The server goes away while the page is open: everything carries on in simple shapes.
   models.closeAllConnections();
-  models.close();
+  await new Promise((ok) => models.close(ok));
+  await page.fill("#said", "a second old oak");
+  await page.click("#make");
+  await logged("cannot be reached");
+  assert.equal(await page.textContent("#blender-open"), "Blender");
+  const back = () => page.waitForFunction(() => document.getElementById("blender-open")!.textContent === "Blender: on");
+  await new Promise<void>((ok) => models.listen(port, "127.0.0.1", ok));
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await back();
+  await page.waitForFunction(() => document.getElementById("log")!.textContent!.split("Blender: a tree").length === 3, undefined, { timeout: 60_000 });
+
+  // It is remembered, and used again as soon as it is there.
+  models.closeAllConnections();
+  await new Promise((ok) => models.close(ok));
   await page.reload();
   await logged("cannot be reached");
   errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("ERR_CONNECTION_REFUSED")));
   await page.fill("#said", "an old oak");
   await page.click("#make");
   await status(page, "old oak spreads");
-  assert.doesNotMatch(claude.requests[1]!.messages[0].content, /modeling tool is connected/);
+  assert.doesNotMatch(claude.requests.at(-1)!.messages[0].content, /modeling tool is connected/);
   assert.equal(await page.textContent("#blender-open"), "Blender");
+  await page.click("#blender-open");
+  assert.match((await page.textContent("#blender-problem"))!, /Not reachable right now/);
+  await shoot(page, "27-blender-away");
+  await page.click("#blender-close");
+  await new Promise<void>((ok) => models.listen(port, "127.0.0.1", ok));
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await back();
 }
 
 try {

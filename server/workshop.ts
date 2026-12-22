@@ -1,6 +1,6 @@
 // Runs Blender, one model at a time, to make the detailed models in shared/models.ts.
 import { execFile } from "node:child_process";
-import { access, constants, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, constants, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,8 +17,8 @@ export interface Workshop {
 }
 
 export async function findBlender(): Promise<string | null> {
-  const onPath = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, "blender"));
-  const places = process.env.BLENDER ? [process.env.BLENDER] : ["/Applications/Blender.app/Contents/MacOS/Blender", ...onPath];
+  const onPath = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, process.platform === "win32" ? "blender.exe" : "blender"));
+  const places = process.env.BLENDER ? [process.env.BLENDER] : ["/Applications/Blender.app/Contents/MacOS/Blender", ...onPath, ...(await onWindows())];
   for (const place of places) {
     try {
       await access(place, constants.X_OK);
@@ -28,6 +28,16 @@ export async function findBlender(): Promise<string | null> {
     }
   }
   return null;
+}
+
+/** The Windows installer uses one folder for each version, so the newest comes first. */
+async function onWindows(): Promise<string[]> {
+  if (process.platform !== "win32") return [];
+  const folder = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Blender Foundation");
+  const versions = await readdir(folder).catch(() => []);
+  return versions
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
+    .map((version) => path.join(folder, version, "blender.exe"));
 }
 
 export function openWorkshop(blender: string): Workshop {
@@ -60,11 +70,11 @@ async function build(blender: string, settings: string, signal: AbortSignal): Pr
   try {
     await new Promise<void>((ok, no) => {
       // Blender gets none of this server's keys, and no shell reads the settings.
-      const { PATH, HOME, TMPDIR } = process.env;
+      const { PATH, HOME, TMPDIR, SystemRoot, USERPROFILE, APPDATA, TEMP } = process.env;
       execFile(
         blender,
         ["--background", "--factory-startup", "--offline-mode", "--python", SCRIPT, "--", settings, out],
-        { env: { PATH, HOME, TMPDIR }, timeout: TIME_LIMIT, killSignal: "SIGKILL", maxBuffer: 10_000_000, signal },
+        { env: { PATH, HOME, TMPDIR, SystemRoot, USERPROFILE, APPDATA, TEMP }, timeout: TIME_LIMIT, killSignal: "SIGKILL", maxBuffer: 10_000_000, signal },
         (error, _out, complaints) => (error ? no(new Error(`${error.message.split("\n")[0]}\n${complaints.slice(-1500)}`)) : ok()),
       );
     });

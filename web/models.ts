@@ -47,27 +47,57 @@ interface Server {
   url: string;
   passcode: string;
 }
+/** An address and its key, as one link: the form that is saved, and that the server prints. */
 function readLink(link: string): Server {
   let url: URL;
   try {
-    url = new URL(link.trim());
+    url = new URL(link);
   } catch {
-    throw new Error("Paste the whole link, starting with https://.");
+    throw new Error("That address is not complete. It looks like https://my-computer.local:8787.");
   }
-  if (!/^https?:$/.test(url.protocol)) throw new Error("Paste the whole link, starting with https://.");
-  if (url.hash.length < 2) throw new Error("That link is missing its last part, after #.");
+  if (!/^https?:$/.test(url.protocol)) throw new Error("The address has to start with https:// or http://.");
+  if (url.hash.length < 2) throw new Error("Enter the key too. The server prints it when it starts.");
   return { url: `${url.origin}${url.pathname.replace(/\/+$/, "")}/api/model`, passcode: decodeURIComponent(url.hash.slice(1)) };
 }
+
+/** What someone typed or pasted, as an address and a key. A pasted link holds both. */
+export function splitLink(typed: string): { address: string; key: string } {
+  const text = typed.trim();
+  const [address = "", ...rest] = (!text || /^[a-z]+:\/\//i.test(text) ? text : `https://${text}`).split("#");
+  const key = rest.join("#");
+  try {
+    return { address, key: decodeURIComponent(key) };
+  } catch {
+    return { address, key };
+  }
+}
+
+/** The server is off, on another network, or not trusted. The browser does not say which. */
+class Away extends Error {}
+
+const CHECK_LIMIT = 45_000; // long enough to answer a browser's question about the local network
+const MAKE_LIMIT = 180_000;
+const RETRY = 30_000;
 
 async function call({ url, passcode }: Server, settings?: string): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, settings ? { method: "POST", headers: { "x-passcode": passcode, "content-type": "application/json" }, body: settings } : { headers: { "x-passcode": passcode } });
+    response = await fetch(url, {
+      signal: AbortSignal.timeout(settings ? MAKE_LIMIT : CHECK_LIMIT),
+      headers: { "x-passcode": passcode, ...(settings && { "content-type": "application/json" }) },
+      ...(settings && { method: "POST", body: settings }),
+    });
   } catch {
     const plain = location.protocol === "https:" && url.startsWith("http:");
-    throw new Error(`The Blender server cannot be reached.${plain ? " This page needs its https link." : " Check that it is still running. Its link changes each time it starts."}`);
+    throw new Away(
+      `The Blender server cannot be reached. Check that it is running and that this device is on the same network.${
+        plain ? " Safari only allows an https address here. Other browsers may ask for permission first." : " The first time, this device also has to trust its certificate."
+      }`,
+    );
   }
-  if (!response.ok) throw new Error((response.status < 502 && (await response.text()).slice(0, 200)) || `The Blender server had a problem (${response.status}).`);
+  // A proxy in front of the server answers like this while the server itself is off.
+  if (response.status >= 502) throw new Away(`The Blender server is not answering (${response.status}).`);
+  if (!response.ok) throw new Error((await response.text()).slice(0, 200) || `The Blender server had a problem (${response.status}).`);
   return response;
 }
 
@@ -75,7 +105,11 @@ async function call({ url, passcode }: Server, settings?: string): Promise<Respo
 export class Models {
   /** The files as they came, so that a shared copy can carry them. */
   readonly files = new Map<string, ArrayBuffer>();
+  /** The server that answered last, or null while there is none to use. */
   #server: Server | null = null;
+  /** The server to go back to when it can be reached again. */
+  #chosen: Server | null = null;
+  #retry: ReturnType<typeof setTimeout> | undefined;
   #asked = new Set<string>();
   #onModel: (key: string, model: Drawn) => void;
   #log: (line: string) => void;
@@ -102,26 +136,26 @@ export class Models {
   async start(passcode: string) {
     const link = this.link;
     try {
-      if (link) await this.connect(link);
-      else if (passcode) {
-        const here = { url: new URL("api/model", location.href.split("#")[0]).href, passcode };
-        const response = await fetch(here.url, { headers: { "x-passcode": passcode } });
-        if (response.status === 200) this.#use(here);
-      }
+      if (link) this.#chosen = readLink(link);
+      else if (passcode) this.#chosen = { url: new URL("api/model", location.href.split("#")[0]).href, passcode };
     } catch (error) {
-      this.#log(`Blender: ${error instanceof Error ? error.message : error}`);
+      this.#say(error);
     }
+    addEventListener("online", () => void this.#look(true));
+    await this.#look();
   }
 
-  /** Checks the link and remembers it. Throws with a readable message. */
-  async connect(link: string) {
+  /** Checks a server and remembers it. Throws with a readable message. */
+  async connect(address: string, key: string) {
+    const link = `${address}#${encodeURIComponent(key.trim())}`;
     const server = readLink(link);
     if ((await call(server)).status === 204) throw new Error("That server is running, but Blender is not installed beside it.");
     try {
-      localStorage.setItem(STORE, link.trim());
+      localStorage.setItem(STORE, link);
     } catch {
       // It still works until the page is closed.
     }
+    this.#chosen = server;
     this.#use(server);
   }
 
@@ -131,7 +165,31 @@ export class Models {
     } catch {
       // Nothing was stored.
     }
+    this.#chosen = null;
     this.#use(null);
+  }
+
+  /** Tries the chosen server, and keeps trying quietly for as long as it is away. */
+  async #look(again = false) {
+    clearTimeout(this.#retry);
+    const server = this.#chosen;
+    if (!server || this.#server) return;
+    try {
+      const { status } = await call(server);
+      if (server === this.#chosen && !this.#server && status === 200) this.#use(server);
+    } catch (error) {
+      if (server !== this.#chosen) return;
+      if (!again) this.#say(error);
+      if (error instanceof Away) this.#lookLater();
+    }
+  }
+  #lookLater() {
+    clearTimeout(this.#retry);
+    this.#retry = setTimeout(() => void this.#look(true), RETRY);
+  }
+
+  #say(error: unknown) {
+    this.#log(`Blender: ${error instanceof Error ? error.message : error}`);
   }
 
   #use(server: Server | null) {
@@ -155,14 +213,20 @@ export class Models {
   async #fetch(server: Server, key: string) {
     const started = performance.now();
     try {
-      const file = await (await call(server, key)).arrayBuffer();
+      const file = await (await call(server, key)).arrayBuffer().catch(() => {
+        throw new Away("The Blender server stopped answering.");
+      });
       if (file.byteLength > MAX_BYTES) throw new Error("the model is too large");
       const model = await readModel(file.slice(0));
       this.files.set(key, file);
       this.#log(`Blender: a ${JSON.parse(key).make}, ${Math.round(model.triangles)} triangles, ${Math.round(file.byteLength / 1024)} KB, after ${((performance.now() - started) / 1000).toFixed(1)}s`);
       this.#onModel(key, model);
     } catch (error) {
-      this.#log(`Blender: ${error instanceof Error ? error.message : error}`);
+      this.#say(error);
+      if (!(error instanceof Away) || server !== this.#server) return;
+      // Carry on in simple shapes. Coming back asks again for whatever is missing.
+      this.#use(null);
+      this.#lookLater();
     }
   }
 }
@@ -171,16 +235,24 @@ export class Models {
 export function setUpBlender(models: Models) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const dialog = $<HTMLDialogElement>("blender");
-  const link = $<HTMLInputElement>("blender-link");
+  const address = $<HTMLInputElement>("blender-address");
+  const key = $<HTMLInputElement>("blender-key");
   const problem = $("blender-problem");
   const button = $<HTMLButtonElement>("blender-connect");
   $("blender-open").hidden = false;
   $("blender-open").onclick = () => {
-    link.value = models.link;
-    problem.textContent = models.connected ? "Connected." : "";
+    ({ address: address.value, key: key.value } = splitLink(models.link));
+    problem.textContent = models.connected ? "Connected." : models.link ? "Not reachable right now. New things use simpler shapes until it is back." : "";
     $("blender-forget").hidden = !models.link;
     dialog.showModal();
   };
+  /** The server also prints one link that holds both. */
+  const split = () => {
+    const typed = splitLink(address.value);
+    address.value = typed.address;
+    if (typed.key) key.value = typed.key;
+  };
+  address.addEventListener("input", () => address.value.includes("#") && split());
   $("blender-close").onclick = () => dialog.close();
   $("blender-forget").onclick = () => {
     models.forget();
@@ -188,10 +260,11 @@ export function setUpBlender(models: Models) {
   };
   $("blender-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    split();
     button.disabled = true;
     problem.textContent = "Testing the connection…";
     try {
-      await models.connect(link.value);
+      await models.connect(address.value, key.value);
       dialog.close();
     } catch (error) {
       problem.textContent = error instanceof Error ? error.message : "That did not work.";
