@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<canvas id="view" aria-label="The world. Drag to look around, click to choose a spot."></canvas>
+<canvas id="view" aria-label="The world. Drag to look around, click to choose a spot, W A S D or arrow keys to walk."></canvas>
 <header>
   <h1>Say it into being</h1>
   <div id="settings">
@@ -23,7 +23,7 @@
 </header>
 <main>
   <div id="caption">
-    <p><span id="status" role="status">Click a spot, then say or type what should be there.</span> <span id="elapsed" aria-hidden="true"></span></p>
+    <p><span id="status" role="status">Click a spot, then press Enter and type what should be there.</span> <span id="elapsed" aria-hidden="true"></span></p>
     <div id="bar" hidden></div>
   </div>
   <div id="ideas" aria-label="Things to try"></div>
@@ -32,6 +32,7 @@
     <input id="said" name="said" autocomplete="off" maxlength="1000" placeholder="Put a glowing forest over there" aria-label="What should be here?">
     <button id="make">Make it</button>
   </form>
+  <p id="keys"><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to run, drag to look, <kbd>Enter</kbd> to type</p>
   <details id="notes">
     <summary>Test notes</summary>
     <pre id="log"></pre>

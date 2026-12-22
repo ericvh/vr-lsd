@@ -4,6 +4,7 @@ import { previewBuilder, serverBuilder, type Builder } from "./claude.ts";
 import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
 import { Panel } from "./panel.ts";
+import { keyboard, Mover } from "./move.ts";
 
 const PREVIEW = import.meta.env.MODE === "artifact";
 const HELP_VR = "Look at a spot. Pinch or pull the trigger, and hold while you say what should be there.";
@@ -50,6 +51,9 @@ renderer.domElement.addEventListener("webglcontextlost", () => log("drawing prob
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 2000);
 camera.position.set(0, 1.6, 0);
 camera.rotation.order = "YXZ";
+const mover = new Mover(keyboard());
+mover.rig.add(camera);
+view.scene.add(mover.rig);
 
 const seconds = () => performance.now() / 1000;
 function show(next: World) {
@@ -73,6 +77,7 @@ $("look").onchange = () => {
   const style = StyleSchema.parse($<HTMLSelectElement>("look").value);
   log(`look: ${style}`);
   show({ ...world, style });
+  $("look").blur(); // so the arrow keys walk again instead of changing the look
 };
 
 const eye = new THREE.Vector3();
@@ -95,7 +100,14 @@ function checkPicture() {
   log(`picture ${width}x${height}, ground ${seen[0]}, sky ${seen[1]}, ${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown graphics"}`);
 }
 let frames = 0;
+let lastFrame = seconds();
 renderer.setAnimationLoop(() => {
+  const now = seconds();
+  readHead();
+  const turn = mover.step(now - lastFrame, forward);
+  if (!renderer.xr.isPresenting) camera.rotation.y += turn;
+  mover.rig.updateMatrixWorld();
+  lastFrame = now;
   readHead();
   view.tick(seconds(), eye);
   if (renderer.xr.isPresenting) {
@@ -176,6 +188,14 @@ function ask(said: string) {
   readHead();
   const flat = forward.clone().setY(0);
   if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
+  // "There" stops meaning the marked spot once they have walked past it or far away.
+  if (pointing) {
+    const toSpot = new THREE.Vector3(...pointing.at).sub(eye).setY(0);
+    if (toSpot.length() > 160 || (toSpot.length() > 2 && toSpot.dot(flat) < 0)) {
+      pointing = null;
+      view.mark(null);
+    }
+  }
   const where = { standing: [eye.x, 0, eye.z] as Vec3, facing: flat.normalize().toArray() as Vec3, spot: pointing };
   line = line.then(() => run(text, where));
 }
@@ -297,6 +317,15 @@ $("ask").addEventListener("submit", (e) => {
   e.preventDefault();
   ask(saidInput.value);
   saidInput.value = "";
+  saidInput.blur(); // back to walking
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") saidInput.blur();
+  const free = !(e.target instanceof HTMLElement) || e.target === document.body;
+  if (e.key === "Enter" && free) {
+    e.preventDefault();
+    saidInput.focus();
+  }
 });
 for (const idea of IDEAS) {
   const b = document.createElement("button");
@@ -327,7 +356,7 @@ canvas.addEventListener("pointerup", (e) => {
     const caster = new THREE.Raycaster();
     caster.setFromCamera(spot, camera);
     pointAlong(caster.ray);
-    if (matchMedia("(hover: hover)").matches) saidInput.focus();
+    saidInput.blur();
   }
   drag = null;
 });
@@ -353,7 +382,7 @@ async function enterVR() {
     const space = renderer.xr.getReferenceSpace();
     const pose = space && e.frame.getPose(e.inputSource.targetRaySpace, space);
     if (pose) {
-      const m = new THREE.Matrix4().fromArray(pose.transform.matrix);
+      const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(mover.rig.matrixWorld);
       pointAlong(new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m)));
     } else log("no pointing direction for that select");
     if (voice) beginTalking();

@@ -1,5 +1,5 @@
 // Runs the built page in a real browser with an emulated headset, a pretend microphone and a stand-in for Claude.
-// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks]
+// Run `npm run build` first. Usage: node test/browser.ts [screenshot folder] [screen | headset | looks | walking]
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -139,6 +139,56 @@ async function inHeadset() {
   await vr.waitForFunction(() => !(document.getElementById("enter") as HTMLButtonElement).disabled);
 }
 
+/** Walk with the keys, check that typing does not walk, and that "there" follows where the person is. */
+async function walking() {
+  const { claude, url } = await host();
+  const page = await open();
+  await page.goto(url);
+  const hold = async (key: string, ms: number) => {
+    await page.keyboard.down(key);
+    await page.waitForTimeout(ms);
+    await page.keyboard.up(key);
+    await page.waitForTimeout(500);
+  };
+  const ask = async (said: string) => {
+    const n = claude.requests.length;
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(said);
+    await page.keyboard.press("Enter");
+    await status(page, "Night has fallen");
+    await page.waitForFunction(() => document.getElementById("elapsed")!.textContent === "");
+    assert.equal(claude.requests.length, n + 1);
+    const prompt: string = claude.requests[n]!.messages[0].content;
+    assert.ok(prompt.endsWith(JSON.stringify(said)), "the whole request must reach the box");
+    return { at: JSON.parse(prompt.match(/stand at (\[.*?\])/)![1]!) as number[], facing: JSON.parse(prompt.match(/direction (\[.*?\])/)![1]!) as number[], prompt };
+  };
+  await page.mouse.click(40, 215);
+  const start = await ask("dawdle was sad at night");
+  assert.deepEqual(start.at, [0, 0, 0]);
+  assert.match(start.prompt, /pointing at/);
+  const still = await ask("still night");
+  assert.deepEqual(still.at, [0, 0, 0], "typing must not walk");
+  await hold("w", 1000);
+  const ahead = await ask("night again");
+  assert.ok(ahead.at[2]! < -1.5 && Math.abs(ahead.at[0]!) < 0.2, `walked to ${ahead.at}`);
+  await hold("d", 800);
+  const right = await ask("night right");
+  assert.ok(right.at[0]! > 1, `stepped to ${right.at}`);
+  await hold("ArrowRight", 1850);
+  const turned = await ask("night behind");
+  assert.ok(turned.facing[2]! > 0.5, `faces ${turned.facing}`);
+  assert.match(turned.prompt, /not pointing at anything/);
+  await page.mouse.click(40, 215);
+  const spot = JSON.parse((await ask("night there")).prompt.match(/pointing at (\[.*?\])/)![1]!) as number[];
+  assert.ok(spot[2]! > turned.at[2]!, "a new spot must be ahead of where they now face");
+  await shoot(page, "10-walked");
+  await page.keyboard.down("Shift");
+  await hold("w", 9000);
+  await page.keyboard.up("Shift");
+  await shoot(page, "11-far");
+  assert.ok((await ask("night far away")).at[2]! > 20, "running must cover ground");
+}
+
 /** The same castle in each look, chosen from the menu without asking Claude again. */
 async function looks() {
   const { claude, url } = await host();
@@ -159,7 +209,7 @@ async function looks() {
 try {
   const only = process.argv[3];
   // One at a time: software drawing is slow, and sharing it makes the timing unreliable.
-  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks })) {
+  for (const [name, check] of Object.entries({ screen: onScreen, headset: inHeadset, looks, walking })) {
     if (!only || only === name) await check();
   }
   assert.deepEqual(errors, []);

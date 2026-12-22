@@ -6,6 +6,7 @@ const RAD = Math.PI / 180;
 const GROW_SECONDS = 0.9;
 const SPARKS = 36;
 const GRID_TILE = 10; // meters
+const PATCH_TILE = 4 * GRID_TILE;
 
 // Every shape fits a 1 m cube, so "size" is simply its scale.
 const shapes = (round: number, rings: number): Record<Part["shape"], THREE.BufferGeometry> => ({
@@ -78,21 +79,34 @@ function layOut(thing: Thing): Copy[] {
   });
 }
 
-/** Fine near the person and coarse far away, with faint patches so there is a sense of distance underfoot. */
+/** Fine near the person and coarse far away. It moves with them in whole tiles, so its pattern stays put. */
 function groundShape(): THREE.BufferGeometry {
   const shape = new THREE.RingGeometry(0.0001, 1, 72, 48);
   const at = shape.getAttribute("position");
-  const random = randomFrom("ground");
-  const shades = new Float32Array(at.count * 3);
   const uv = shape.getAttribute("uv");
   for (let i = 0; i < at.count; i++) {
     const r = Math.hypot(at.getX(i), at.getY(i));
     const stretch = (800 * r ** 4 + 12 * r) / Math.max(r, 1e-6);
     at.setXY(i, at.getX(i) * stretch, at.getY(i) * stretch);
     uv.setXY(i, at.getX(i) / GRID_TILE, at.getY(i) / GRID_TILE);
-    shades.fill(0.86 + random() * 0.28, i * 3, i * 3 + 3);
   }
-  return shape.setAttribute("color", new THREE.BufferAttribute(shades, 3)).rotateX(-Math.PI / 2);
+  return shape.rotateX(-Math.PI / 2);
+}
+
+/** Faint patches, so there is a sense of distance underfoot. */
+function patchTile(): THREE.Texture {
+  const size = 32;
+  const random = randomFrom("ground");
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) data.fill(255 * (0.78 + random() * 0.22), i * 4, i * 4 + 3).fill(255, i * 4 + 3, i * 4 + 4);
+  const tile = new THREE.DataTexture(data, size, size);
+  tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
+  tile.repeat.setScalar(GRID_TILE / PATCH_TILE);
+  tile.magFilter = THREE.LinearFilter;
+  tile.minFilter = THREE.LinearMipmapLinearFilter;
+  tile.generateMipmaps = true;
+  tile.needsUpdate = true;
+  return tile;
 }
 
 /** One 10 m tile of grid: a line every meter and a stronger one every 5. A texture stays smooth in the distance. */
@@ -222,7 +236,7 @@ export class WorldScene {
           }`,
       }),
     );
-    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, emissiveMap: gridTile() }));
+    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, map: patchTile(), emissiveMap: gridTile() }));
     const random = randomFrom("stars");
     const positions = new Float32Array(1400 * 3);
     for (let i = 0; i < 1400; i++) {
@@ -523,6 +537,7 @@ export class WorldScene {
     this.#ticked = now;
     this.#gridStrength += (this.#gridTarget - this.#gridStrength) * step;
     this.#ground.material.emissiveIntensity = this.#gridStrength;
+    this.#ground.position.set(Math.round(eye.x / PATCH_TILE) * PATCH_TILE, 0, Math.round(eye.z / PATCH_TILE) * PATCH_TILE);
     this.#sky.position.set(eye.x, 0, eye.z);
     this.#stars.position.set(eye.x, 0, eye.z);
     if (this.#forming.visible) this.#tickForming(now);

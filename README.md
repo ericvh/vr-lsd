@@ -19,6 +19,8 @@ The link goes through a temporary public address, because headsets only allow im
 
 Each new thing appears first as a wireframe sketch, fills in with its main shapes, then gains detail. **Look** sets how finished things are drawn: wireframe, cartoon or realistic. In VR, ask for it out loud, for example "make it look realistic".
 
+On a screen, walk with W A S D or the arrow keys, hold Shift to run, and drag to look. Press Enter to type a request, and Escape to go back to walking.
+
 `npm start` runs the server for this computer only.
 
 While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to Claude.

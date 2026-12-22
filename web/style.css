@@ -27,6 +27,9 @@ button:hover { background: rgb(52 44 84 / .9); }
 #said::placeholder { color: rgb(255 247 238 / .65); }
 #talk { flex: none; user-select: none; -webkit-user-select: none; touch-action: none; }
 #talk[aria-pressed=true] { background: #c43d5a; }
+#keys { margin: 0; font-size: 14px; text-align: center; text-shadow: 0 1px 8px #000; }
+kbd { font: inherit; font-weight: 600; }
+@media (hover: none) { #keys { display: none; } }
 #notes { font-size: 14px; text-align: center; }
 #notes summary { cursor: pointer; text-shadow: 0 1px 8px #000; }
 #log { max-height: 30dvh; margin: 8px 0; padding: 12px; overflow: auto; border-radius: 12px; background: var(--shade); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
