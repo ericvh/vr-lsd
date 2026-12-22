@@ -91,7 +91,10 @@ let frames = 0;
 renderer.setAnimationLoop(() => {
   readHead();
   view.tick(seconds(), eye);
-  if (renderer.xr.isPresenting) panel.follow(eye, forward);
+  if (renderer.xr.isPresenting) {
+    panel.follow(eye, forward);
+    panel.tick(seconds());
+  }
   renderer.render(view.scene, camera);
   frames++;
   if (frames === 30 && !renderer.xr.isPresenting) checkPicture();
@@ -100,6 +103,38 @@ renderer.setAnimationLoop(() => {
 function tell(text: string) {
   statusLine.textContent = text;
   panel.say(text);
+}
+
+/** While Claude works: what it is doing, a moving bar, and the time so far. */
+function showWorking(at: Vec3) {
+  const started = performance.now();
+  let doing = "";
+  const update = () => {
+    const time = `${Math.floor((performance.now() - started) / 1000)}s`;
+    $("elapsed").textContent = time;
+    if (talking) return; // the caption is showing what they are saying now
+    if (statusLine.textContent !== doing) statusLine.textContent = doing;
+    panel.say(`${doing} ${time}`);
+  };
+  const busy = (on: boolean) => {
+    $("bar").hidden = !on;
+    panel.working = on;
+  };
+  busy(true);
+  view.form(at, eye);
+  const timer = setInterval(update, 250);
+  return {
+    say(text: string) {
+      doing = text;
+      update();
+    },
+    stop() {
+      clearInterval(timer);
+      $("elapsed").textContent = "";
+      busy(false);
+      view.form(null, eye);
+    },
+  };
 }
 
 // ---- Asking Claude
@@ -145,7 +180,11 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
   let answer = "";
   let problem = "";
   log(`asked: "${said}"`);
-  tell(`Making: ${said}`);
+  const ahead = where.standing.map((v, i) => v + where.facing[i]! * 7) as Vec3;
+  const working = showWorking(where.spot?.at ?? ahead);
+  const heard = `“${said.length > 70 ? `${said.slice(0, 70)}…` : said}”`;
+  working.say(`${heard} Claude is thinking…`);
+  let outcome: string;
   try {
     const cutShort = await builder.speak(
       {
@@ -171,20 +210,23 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
             log(`first change after ${since()}`);
             $("ideas").hidden = true;
           }
+          working.say(`${heard} Building, ${changes} ${changes === 1 ? "change" : "changes"} so far…`);
           show(result.world);
         }
       },
     );
     log(`finished after ${since()}, ${changes} changes`);
     if (changes) earlier.push(said);
-    if (cutShort) tell("That was a lot, so I stopped partway.");
-    else tell((changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way."));
+    if (cutShort) outcome = "That was a lot, so I stopped partway.";
+    else outcome = (changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way.");
   } catch (error) {
     show(before);
     const message = error instanceof Error ? error.message : "Something went wrong.";
     log(`failed after ${since()}: ${message}`);
-    tell(`${message} Nothing was changed.`);
+    outcome = `${message} Nothing was changed.`;
   }
+  working.stop();
+  if (!talking) tell(outcome);
 }
 
 // ---- Talking
@@ -216,6 +258,7 @@ function beginTalking() {
 async function endTalking() {
   if (!voice || !talking) return;
   talkButton.setAttribute("aria-pressed", "false");
+  if (!statusLine.textContent || statusLine.textContent === "Listening…") tell("Got it…");
   const text = await voice.end();
   talking = false;
   if (text) ask(text);

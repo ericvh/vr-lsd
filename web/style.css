@@ -6,8 +6,14 @@ body { margin: 0; height: 100dvh; overflow: hidden; background: #1b2a5c; color: 
 header { position: fixed; inset: 16px 16px auto; display: flex; justify-content: space-between; align-items: start; gap: 16px; pointer-events: none; }
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; text-shadow: 0 1px 12px rgb(0 0 0 / .5); }
 main { position: fixed; inset: auto 16px 16px; max-width: 680px; margin-inline: auto; display: grid; gap: 10px; pointer-events: none; }
-header button, main > :not(#status) { pointer-events: auto; }
-#status { margin: 0 auto; padding: 8px 16px; border-radius: 18px; background: var(--shade); text-align: center; overflow-wrap: anywhere; }
+header button, main > :not(#caption) { pointer-events: auto; }
+#caption { margin: 0 auto; border-radius: 18px; background: var(--shade); text-align: center; overflow: hidden; overflow-wrap: anywhere; }
+#caption p { margin: 0; padding: 8px 16px; }
+#elapsed { font-variant-numeric: tabular-nums; opacity: .75; }
+#bar { height: 5px; background: rgb(255 255 255 / .15); }
+#bar::before { content: ""; display: block; width: 35%; height: 100%; border-radius: 3px; background: var(--accent); animation: sweep 1.5s ease-in-out infinite alternate; }
+@keyframes sweep { from { transform: translateX(0); } to { transform: translateX(186%); } }
+@media (prefers-reduced-motion: reduce) { #bar::before { width: 100%; animation: none; } }
 #ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 button, input { min-height: 44px; border: 0; border-radius: 22px; padding: 0 18px; font: inherit; color: var(--ink); background: var(--shade); }
 button { cursor: pointer; }

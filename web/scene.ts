@@ -4,6 +4,7 @@ import type { Part, Sky, Thing, Vec3, World } from "../shared/world.ts";
 
 const RAD = Math.PI / 180;
 const GROW_SECONDS = 0.9;
+const SPARKS = 36;
 const GRID_TILE = 10; // meters
 
 // Every shape fits a 1 m cube, so "size" is simply its scale.
@@ -132,6 +133,9 @@ export class WorldScene {
   #stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   #marker: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   #dot = softDot();
+  #forming = new THREE.Group();
+  #ripples: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
+  #sparks: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   #shownSky: Sky | null = null;
 
   constructor() {
@@ -179,6 +183,22 @@ export class WorldScene {
     );
     this.#marker.visible = false;
     this.#marker.renderOrder = 10;
+    for (let i = 0; i < 3; i++) {
+      const ripple = new THREE.Mesh(
+        new THREE.RingGeometry(0.94, 1, 56).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0xffd9b0, transparent: true, depthWrite: false, fog: false }),
+      );
+      this.#ripples.push(ripple);
+      this.#forming.add(ripple);
+    }
+    this.#sparks = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3)),
+      new THREE.PointsMaterial({ color: 0xffd9b0, map: this.#dot, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }),
+    );
+    this.#sparks.frustumCulled = false;
+    this.#forming.add(this.#sparks);
+    this.#forming.visible = false;
+    this.scene.add(this.#forming);
     this.#sky.renderOrder = -2;
     this.#stars.renderOrder = -1;
     this.scene.fog = this.#fog;
@@ -356,7 +376,34 @@ export class WorldScene {
     this.#ground.material.emissiveIntensity = this.#gridStrength;
     this.#sky.position.set(eye.x, 0, eye.z);
     this.#stars.position.set(eye.x, 0, eye.z);
+    if (this.#forming.visible) this.#tickForming(now);
     if (this.#marker.visible) this.#marker.scale.setScalar(1 + 0.12 * Math.sin(now * 4));
+  }
+
+  /** Light gathers where Claude is about to build. Pass null when it is done. */
+  form(at: Vec3 | null, eye: THREE.Vector3) {
+    this.#forming.visible = at !== null;
+    if (!at) return;
+    this.#forming.position.set(at[0], at[1] + 0.05, at[2]);
+    // Far spots get a bigger effect, so it looks about the same size from where the person stands.
+    this.#forming.scale.setScalar(THREE.MathUtils.clamp(this.#forming.position.distanceTo(eye) / 9, 0.4, 8));
+    this.#sparks.material.size = 0.22 * this.#forming.scale.x;
+  }
+
+  #tickForming(now: number) {
+    this.#ripples.forEach((ripple, i) => {
+      const t = (now * 0.45 + i / 3) % 1;
+      ripple.scale.setScalar(1.6 * (1 - t) + 0.05); // rings close in on the spot
+      ripple.material.opacity = Math.sin(t * Math.PI) * 0.8;
+    });
+    const at = this.#sparks.geometry.getAttribute("position");
+    for (let i = 0; i < SPARKS; i++) {
+      const t = (now * 0.35 + i / SPARKS) % 1;
+      const angle = i * 2.4 + now * 1.6;
+      const r = 1.1 * (1 - t) ** 1.5;
+      at.setXYZ(i, Math.cos(angle) * r, t * 2.2, Math.sin(angle) * r);
+    }
+    at.needsUpdate = true;
   }
 
   #raycaster = new THREE.Raycaster();

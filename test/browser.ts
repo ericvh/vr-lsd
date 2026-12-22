@@ -14,7 +14,7 @@ async function host() {
     const said = prompt.slice(prompt.lastIndexOf("They just said:"));
     if (said.includes("fail")) return { text: FOREST.slice(0, 1200), stop: "refusal" };
     return { text: said.includes("night") ? NIGHT : FOREST };
-  });
+  }, 1500);
   const app = createApp(claude.client, "secret");
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   app.unref();
@@ -54,7 +54,13 @@ async function onScreen() {
   await page.mouse.click(520, 340);
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
+  await status(page, "Claude is thinking");
+  assert.ok(await page.isVisible("#bar"));
+  await page.waitForTimeout(500);
+  await shoot(page, "6-working");
   await status(page, "glowing forest is growing");
+  assert.ok(await page.isHidden("#bar"));
+  assert.equal(await page.textContent("#elapsed"), "");
   assert.match(claude.requests[0]!.messages[0].content, /They are pointing at \[/);
   await page.waitForTimeout(2500);
   await shoot(page, "2-forest");
@@ -114,6 +120,9 @@ async function inHeadset() {
     w.headset.controllers.right.updateButtonValue("trigger", 0);
     setTimeout(() => w.hear(["chatting to someone else", true], ["put a glowing forest over there", true]), 200);
   });
+  await status(vr, "Claude is thinking");
+  await vr.waitForTimeout(400);
+  await shoot(vr, "7-headset-working");
   await status(vr, "glowing forest is growing");
   assert.equal(claude.requests.length, before + 1);
   const prompt: string = claude.requests.at(-1)!.messages[0].content;
