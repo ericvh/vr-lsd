@@ -25,6 +25,15 @@ After each request, the page shows the tokens it used, about what it cost, and t
 
 `npm start` runs the server for this computer only.
 
+## Share a world
+
+**Share a copy** saves the world as it is now into one `.html` file. Whoever opens it can walk around and look, on a screen or in a headset, but can't change it. It needs no server, account or key. Later changes to your world don't reach copies you already made.
+
+- On a computer, the file opens from disk or an attachment. In VR it has to be on an https address, and any host for plain files will do.
+- In VR, pinch or pull the trigger and hold to walk the way you are looking.
+- The copy holds the things in the world and their names, and none of what you said, your passcode or your credentials.
+- View-only means nobody can edit it through the page. The world is still plain data in the file, so someone technical could take it out and build on their own version.
+
 While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to Claude.
 
 ## Settings
@@ -41,6 +50,7 @@ While you are in VR the microphone stays open, and the browser's own speech reco
 - `shared/` has the saved world format, the allowed changes and Claude's instructions. It knows nothing about browsers, so an app can reuse it.
 - `server/` holds the Claude credentials and streams changes back as they are written.
 - `web/` draws the world and handles voice and pointing.
+- `web/viewer.ts` is the page inside a shared copy. It has no code for asking Claude, talking or editing, and its security policy makes the browser refuse every network request.
 
 Claude can only send the changes listed in `shared/world.ts`. It never sends code to run.
 
@@ -49,6 +59,7 @@ Claude can only send the changes listed in `shared/world.ts`. It never sends cod
 ```sh
 npm test                                         # world format and server
 npm run build && npm run test:browser            # page, headset and looks, needs Chrome (set CHROME to its path)
+npm run build && npm run test:viewer              # sharing a view-only copy
 npm run build:preview && npm run test:preview    # the claude.ai version
 ```
 

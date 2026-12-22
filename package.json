@@ -8,13 +8,14 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --mode viewer",
     "start": "node server/main.ts",
     "headset": "node server/main.ts --tunnel",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser.ts",
-    "build:preview": "tsc --noEmit && vite build --mode artifact",
-    "test:preview": "node test/preview.ts"
+    "build:preview": "tsc --noEmit && vite build --mode artifact && vite build --mode viewer --outDir ../dist-preview",
+    "test:preview": "node test/preview.ts",
+    "test:viewer": "node test/viewer.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.24.0",
