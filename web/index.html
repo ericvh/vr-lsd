@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Say it into being</title>
+<meta name="claude:search" content="A 3D world you make by talking. You stand on an empty plain at dusk, say or type what should be there, and Claude builds it around you from glowing, stylized shapes. Also known as a voice-built dreamscape or world builder.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="view" aria-label="The world. Drag to look around, click to choose a spot."></canvas>
+<header>
+  <h1>Say it into being</h1>
+  <button id="enter" hidden>Enter in VR</button>
+</header>
+<main>
+  <p id="status" role="status" aria-live="polite">Click a spot, then say or type what should be there.</p>
+  <div id="ideas" aria-label="Things to try"></div>
+  <form id="ask">
+    <button type="button" id="talk" hidden aria-label="Hold to talk">Hold to talk</button>
+    <input id="said" name="said" autocomplete="off" maxlength="1000" placeholder="Put a glowing forest over there" aria-label="What should be here?">
+    <button id="make">Make it</button>
+  </form>
+  <details id="notes">
+    <summary>Test notes</summary>
+    <pre id="log"></pre>
+    <button type="button" id="copy">Copy notes</button>
+  </details>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

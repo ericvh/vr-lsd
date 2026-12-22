@@ -1,0 +1,159 @@
+// The saved world format and the only changes anyone, Claude included, can make to it.
+// Nothing here knows about browsers or three.js, so a future app can reuse it as is.
+import { z } from "zod";
+
+export const LIMITS = { objects: 200, parts: 24, copies: 150, instances: 6000, opsPerRequest: 60 };
+
+const clamped = (min: number, max: number) =>
+  z.number().transform((n) => Math.min(max, Math.max(min, n)));
+const vec3 = (min: number, max: number) =>
+  z.tuple([clamped(min, max), clamped(min, max), clamped(min, max)]);
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+
+export const PartSchema = z.object({
+  shape: z.enum(["box", "sphere", "cylinder", "cone", "torus", "crystal", "disc"]),
+  size: vec3(0.01, 200),
+  at: vec3(-200, 200).default([0, 0, 0]),
+  rotate: vec3(-360, 360).default([0, 0, 0]),
+  color,
+  glow: clamped(0, 1).default(0),
+  opacity: clamped(0.05, 1).default(1),
+});
+
+export const ScatterSchema = z.object({
+  count: clamped(1, LIMITS.copies).transform(Math.round),
+  radius: clamped(0.5, 200),
+  sizeVariation: clamped(0, 0.9).default(0.3),
+});
+
+export const MotionSchema = z.enum(["none", "spin", "bob", "sway", "pulse", "drift"]);
+
+export const ThingSchema = z.object({
+  id,
+  name: z.string().min(1).max(80),
+  at: vec3(-500, 500),
+  turn: clamped(-360, 360).default(0),
+  scale: clamped(0.02, 50).default(1),
+  parts: z.array(PartSchema).min(1).max(LIMITS.parts),
+  scatter: ScatterSchema.nullable().default(null),
+  motion: MotionSchema.default("none"),
+});
+
+export const SkySchema = z.object({
+  top: color,
+  horizon: color,
+  ground: color,
+  light: color,
+  brightness: clamped(0.05, 2),
+  sunHeight: clamped(-20, 90),
+  fog: clamped(0, 1),
+  stars: clamped(0, 1),
+});
+
+export const WorldSchema = z.object({
+  version: z.literal(1),
+  name: z.string().max(80),
+  sky: SkySchema,
+  things: z.array(ThingSchema).max(LIMITS.objects),
+});
+
+export const OpSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("add"), thing: ThingSchema }),
+  z.object({
+    op: z.literal("change"),
+    id,
+    name: z.string().min(1).max(80).optional(),
+    at: vec3(-500, 500).optional(),
+    turn: clamped(-360, 360).optional(),
+    scale: clamped(0.02, 50).optional(),
+    color: color.optional(),
+    glow: clamped(0, 1).optional(),
+    motion: MotionSchema.optional(),
+    scatter: ScatterSchema.nullable().optional(),
+    parts: z.array(PartSchema).min(1).max(LIMITS.parts).optional(),
+  }),
+  z.object({ op: z.literal("remove"), id }),
+  z.object({
+    op: z.literal("sky"),
+    top: color.optional(),
+    horizon: color.optional(),
+    ground: color.optional(),
+    light: color.optional(),
+    brightness: clamped(0.05, 2).optional(),
+    sunHeight: clamped(-20, 90).optional(),
+    fog: clamped(0, 1).optional(),
+    stars: clamped(0, 1).optional(),
+  }),
+]);
+
+export type Part = z.infer<typeof PartSchema>;
+export type Thing = z.infer<typeof ThingSchema>;
+export type Sky = z.infer<typeof SkySchema>;
+export type World = z.infer<typeof WorldSchema>;
+export type Op = z.infer<typeof OpSchema>;
+export type Vec3 = [number, number, number];
+
+export function emptyWorld(): World {
+  return {
+    version: 1,
+    name: "Untitled world",
+    sky: {
+      top: "#1b2a5c",
+      horizon: "#e79a78",
+      ground: "#5b5468",
+      light: "#ffd9b8",
+      brightness: 0.9,
+      sunHeight: 14,
+      fog: 0.25,
+      stars: 0.25,
+    },
+    things: [],
+  };
+}
+
+const instances = (things: Thing[]) =>
+  things.reduce((n, t) => n + t.parts.length * (t.scatter?.count ?? 1), 0);
+
+/** Returns a new world, or a reason the change could not be made. Never mutates its input. */
+export function applyOp(world: World, op: Op): { world: World } | { error: string } {
+  switch (op.op) {
+    case "add": {
+      if (world.things.length >= LIMITS.objects) return { error: "This world is full." };
+      let thing = op.thing;
+      const taken = new Set(world.things.map((t) => t.id));
+      if (taken.has(thing.id)) {
+        let n = 2;
+        while (taken.has(`${thing.id.slice(0, 35)}-${n}`)) n++;
+        thing = { ...thing, id: `${thing.id.slice(0, 35)}-${n}` };
+      }
+      const things = [...world.things, thing];
+      if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
+      return { world: { ...world, things } };
+    }
+    case "change": {
+      const old = world.things.find((t) => t.id === op.id);
+      if (!old) return { error: `There is nothing called "${op.id}" here.` };
+      const { op: _op, id: _id, color: tint, glow, ...rest } = op;
+      const set = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+      const next: Thing = { ...old, ...set };
+      if (tint !== undefined || glow !== undefined) {
+        next.parts = next.parts.map((p) => ({ ...p, color: tint ?? p.color, glow: glow ?? p.glow }));
+      }
+      const things = world.things.map((t) => (t === old ? next : t));
+      if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
+      return { world: { ...world, things } };
+    }
+    case "remove": {
+      const things = world.things.filter((t) => t.id !== op.id);
+      if (things.length === world.things.length)
+        return { error: `There is nothing called "${op.id}" here.` };
+      return { world: { ...world, things } };
+    }
+    case "sky": {
+      const { op: _op, ...rest } = op;
+      const set = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+      return { world: { ...world, sky: { ...world.sky, ...set } } };
+    }
+  }
+}
