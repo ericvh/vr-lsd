@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { createApp } from "../server/app.ts";
-import { isNear, keptCertificate, keptPasscode } from "../server/home.ts";
+import { homeName, isNear, keptCertificate, keptPasscode } from "../server/home.ts";
 
 async function folder(t: test.TestContext) {
   const at = path.join(await mkdtemp(path.join(tmpdir(), "vr-lsd-home-")), "kept");
@@ -29,6 +29,16 @@ test("the key and certificate stay the same between starts, in private files", a
   const renamed = await keptCertificate("other.local", at);
   assert.ok(renamed.isNew);
   assert.notEqual(renamed.cert, first.cert);
+});
+
+test("a chosen name is remembered, so an update does not change the address", async (t) => {
+  const at = await folder(t);
+  assert.match(await homeName(at), /\.local$/);
+  process.env.BLENDER_ADDRESS = "Mac.home";
+  t.after(() => delete process.env.BLENDER_ADDRESS);
+  assert.equal(await homeName(at), "mac.home");
+  delete process.env.BLENDER_ADDRESS;
+  assert.equal(await homeName(at), "mac.home");
 });
 
 test("the certificate meets Apple's rules, and the root's own key is not kept", async (t) => {

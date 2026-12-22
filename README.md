@@ -45,7 +45,7 @@ The headset connects straight to that computer over your own network. There is n
 
 The address and key stay the same each time, so from then on just start `npm run blender` when you want it. The app looks for it when the page opens and about every 30 seconds after that.
 
-If the address can't be found, the computer may not announce its `.local` name (Macs do; Linux needs Avahi). Give the computer a fixed address in your router and start the server with `BLENDER_ADDRESS=192.168.1.20`, using that address. If the computer's firewall asks, allow Node to accept connections.
+If the address can't be found, the computer may not announce its `.local` name (Macs do; Linux needs Avahi), or a VPN may hide it. Start the server once with another name, such as `BLENDER_ADDRESS=my-computer.home npm run blender`, if your router gives it one. A fixed address like `192.168.1.20` works too. The server remembers it, and makes a new certificate that the headset has to trust. If the computer's firewall asks, allow Node to accept connections.
 
 ### Trust the computer once
 

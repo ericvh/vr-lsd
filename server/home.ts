@@ -16,17 +16,6 @@ const DAY = 86_400_000;
 const LASTS = 820 * DAY;
 const RENEW_BEFORE = 14 * DAY;
 
-/** The name other devices at home can find this computer by. */
-export async function homeName(): Promise<string> {
-  if (process.env.BLENDER_ADDRESS) return process.env.BLENDER_ADDRESS.trim().toLowerCase();
-  let name = hostname().split(".")[0]!;
-  if (process.platform === "darwin") {
-    // The network can lend a Mac another host name, but this one stays.
-    name = await promisify(execFile)("/usr/sbin/scutil", ["--get", "LocalHostName"]).then((r) => r.stdout.trim() || name, () => name);
-  }
-  return `${name.toLowerCase()}.local`;
-}
-
 async function keep(file: string, text: string | Uint8Array) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await writeFile(`${file}.new`, text, { mode: 0o600 });
@@ -38,6 +27,21 @@ const kept = (file: string) =>
     if (error.code === "ENOENT") return "";
     throw error;
   });
+
+/** The name other devices at home can find this computer by. One that you choose is remembered. */
+export async function homeName(folder = HOME_FOLDER): Promise<string> {
+  const file = path.join(folder, "address");
+  const chosen = process.env.BLENDER_ADDRESS?.trim().toLowerCase();
+  if (chosen) await keep(file, chosen);
+  const known = chosen || (await kept(file)).trim();
+  if (known) return known;
+  let name = hostname().split(".")[0]!;
+  if (process.platform === "darwin") {
+    // The network can lend a Mac another host name, but this one stays.
+    name = await promisify(execFile)("/usr/sbin/scutil", ["--get", "LocalHostName"]).then((r) => r.stdout.trim() || name, () => name);
+  }
+  return `${name.toLowerCase()}.local`;
+}
 
 /** Easy to type in a headset: no capitals, and nothing that looks like something else. */
 const LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
