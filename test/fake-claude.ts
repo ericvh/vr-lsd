@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import Anthropic from "@anthropic-ai/sdk";
 
-export async function fakeClaude(reply: (prompt: string) => { text: string; stop?: string; status?: number }, thinkingMs = 0) {
+export async function fakeClaude(reply: (prompt: string) => { text: string; stop?: string; status?: number }, thinkingMs = 0, lineMs = 0) {
   const requests: Record<string, any>[] = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -24,7 +24,7 @@ export async function fakeClaude(reply: (prompt: string) => { text: string; stop
     send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
     for (let i = 0; i < text.length; i += 23) {
       send("content_block_delta", { index: 0, delta: { type: "text_delta", text: text.slice(i, i + 23) } });
-      await new Promise((ok) => setTimeout(ok, 4));
+      await new Promise((ok) => setTimeout(ok, 4 + (text.slice(i, i + 23).includes("\n") ? lineMs : 0)));
     }
     send("content_block_stop", { index: 0 });
     send("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 9 } });

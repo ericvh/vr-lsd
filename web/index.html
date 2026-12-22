@@ -11,7 +11,15 @@
 <canvas id="view" aria-label="The world. Drag to look around, click to choose a spot."></canvas>
 <header>
   <h1>Say it into being</h1>
-  <button id="enter" hidden>Enter in VR</button>
+  <div id="settings">
+    <label for="look">Look</label>
+    <select id="look">
+      <option value="wireframe">Wireframe</option>
+      <option value="cartoon" selected>Cartoon</option>
+      <option value="realistic">Realistic</option>
+    </select>
+    <button id="enter" hidden>Enter in VR</button>
+  </div>
 </header>
 <main>
   <div id="caption">

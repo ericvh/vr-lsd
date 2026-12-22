@@ -31,7 +31,7 @@ test("a request reaches Claude and comes back as changes", async (t) => {
   const { speak, claude } = await setUp(t);
   const { status, events } = await speak(request("put a glowing forest over there"));
   assert.equal(status, 200);
-  assert.deepEqual(events.map((e) => e.type), ["op", "op", "say", "done"]);
+  assert.deepEqual(events.map((e) => e.type), ["op", "op", "op", "op", "say", "done"]);
   const sent = claude.requests[0]!;
   assert.equal(sent.model, "claude-opus-5-6");
   assert.equal(sent.output_config.effort, "low");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyOp, emptyWorld, OpSchema, WorldSchema, type World } from "../shared/world.ts";
+import { applyOp, emptyWorld, finishDrafts, OpSchema, WorldSchema, type World } from "../shared/world.ts";
 import { ReplyReader } from "../shared/reply.ts";
 import { BAD_LINES, FOREST, NIGHT } from "./replies.ts";
 
@@ -73,4 +73,31 @@ test("repeated ids are renamed and too much detail is refused", () => {
     else world = r.world;
   }
   assert.ok(refused);
+});
+
+test("a sketch is replaced by the finished thing, then gains detail", () => {
+  const steps = FOREST.split("\n").map((l) => JSON.parse(l)).filter((x) => (x.thing?.id ?? x.id) === "glow-forest");
+  let world = emptyWorld();
+  const seen: string[] = [];
+  for (const step of steps) {
+    const r = applyOp(world, op(step));
+    assert.ok("world" in r);
+    world = r.world;
+    seen.push(`${world.things.length} ${world.things[0]!.draft} ${world.things[0]!.parts.length}`);
+  }
+  assert.deepEqual(seen, ["1 true 1", "1 false 3", "1 false 4"]);
+});
+
+test("a sketch that is never finished does not stay a sketch", () => {
+  const r = applyOp(emptyWorld(), op(JSON.parse(FOREST.split("\n")[0]!)));
+  assert.ok("world" in r && r.world.things[0]!.draft);
+  assert.equal(finishDrafts(r.world).things[0]!.draft, false);
+});
+
+test("the look can change by itself, and worlds saved before looks existed still load", () => {
+  const forest = play(FOREST);
+  const r = applyOp(forest, op({ op: "style", style: "realistic" }));
+  assert.ok("world" in r && r.world.style === "realistic" && r.world.things === forest.things);
+  const { style: _, ...old } = forest;
+  assert.equal(WorldSchema.parse(old).style, "cartoon");
 });

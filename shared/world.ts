@@ -21,6 +21,9 @@ export const PartSchema = z.object({
   opacity: clamped(0.05, 1).default(1),
 });
 
+/** How the finished world is drawn. Changing it needs no new building. */
+export const StyleSchema = z.enum(["wireframe", "cartoon", "realistic"]);
+
 export const ScatterSchema = z.object({
   count: clamped(1, LIMITS.copies).transform(Math.round),
   radius: clamped(0.5, 200),
@@ -38,6 +41,12 @@ export const ThingSchema = z.object({
   parts: z.array(PartSchema).min(1).max(LIMITS.parts),
   scatter: ScatterSchema.nullable().default(null),
   motion: MotionSchema.default("none"),
+  /** A rough outline that the finished thing will replace. */
+  draft: z.boolean().default(false),
+});
+
+const SketchSchema = ThingSchema.extend({
+  parts: z.array(PartSchema.extend({ color: color.default("#9fd8ff") })).min(1).max(LIMITS.parts),
 });
 
 export const SkySchema = z.object({
@@ -54,12 +63,16 @@ export const SkySchema = z.object({
 export const WorldSchema = z.object({
   version: z.literal(1),
   name: z.string().max(80),
+  style: StyleSchema.default("cartoon"),
   sky: SkySchema,
   things: z.array(ThingSchema).max(LIMITS.objects),
 });
 
 export const OpSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("sketch"), thing: SketchSchema }),
   z.object({ op: z.literal("add"), thing: ThingSchema }),
+  z.object({ op: z.literal("detail"), id, parts: z.array(PartSchema).min(1).max(LIMITS.parts) }),
+  z.object({ op: z.literal("style"), style: StyleSchema }),
   z.object({
     op: z.literal("change"),
     id,
@@ -89,6 +102,7 @@ export const OpSchema = z.discriminatedUnion("op", [
 
 export type Part = z.infer<typeof PartSchema>;
 export type Thing = z.infer<typeof ThingSchema>;
+export type Style = z.infer<typeof StyleSchema>;
 export type Sky = z.infer<typeof SkySchema>;
 export type World = z.infer<typeof WorldSchema>;
 export type Op = z.infer<typeof OpSchema>;
@@ -98,6 +112,7 @@ export function emptyWorld(): World {
   return {
     version: 1,
     name: "Untitled world",
+    style: "cartoon",
     sky: {
       top: "#1b2a5c",
       horizon: "#e79a78",
@@ -118,9 +133,17 @@ const instances = (things: Thing[]) =>
 /** Returns a new world, or a reason the change could not be made. Never mutates its input. */
 export function applyOp(world: World, op: Op): { world: World } | { error: string } {
   switch (op.op) {
+    case "sketch":
     case "add": {
+      const finished = { ...op.thing, draft: op.op === "sketch" };
+      const draft = world.things.find((t) => t.draft && t.id.replace(/-\d+$/, "") === op.thing.id.replace(/-\d+$/, ""));
+      if (draft) {
+        const things = world.things.map((t) => (t === draft ? { ...finished, id: draft.id } : t));
+        if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
+        return { world: { ...world, things } };
+      }
       if (world.things.length >= LIMITS.objects) return { error: "This world is full." };
-      let thing = op.thing;
+      let thing: Thing = finished;
       const taken = new Set(world.things.map((t) => t.id));
       if (taken.has(thing.id)) {
         let n = 2;
@@ -144,6 +167,16 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
       return { world: { ...world, things } };
     }
+    case "detail": {
+      const old = world.things.find((t) => t.id === op.id);
+      if (!old) return { error: `There is nothing called "${op.id}" here.` };
+      const parts = [...old.parts, ...op.parts].slice(0, LIMITS.parts);
+      const things = world.things.map((t) => (t === old ? { ...old, parts } : t));
+      if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
+      return { world: { ...world, things } };
+    }
+    case "style":
+      return { world: { ...world, style: op.style } };
     case "remove": {
       const things = world.things.filter((t) => t.id !== op.id);
       if (things.length === world.things.length)
@@ -156,4 +189,10 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       return { world: { ...world, sky: { ...world.sky, ...set } } };
     }
   }
+}
+
+/** Call when a reply ends: a sketch that was never finished becomes a plain finished thing. */
+export function finishDrafts(world: World): World {
+  if (!world.things.some((t) => t.draft)) return world;
+  return { ...world, things: world.things.map((t) => (t.draft ? { ...t, draft: false } : t)) };
 }

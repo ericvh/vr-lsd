@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { applyOp, emptyWorld, WorldSchema, type Vec3, type World } from "../shared/world.ts";
+import { applyOp, emptyWorld, finishDrafts, StyleSchema, WorldSchema, type Vec3, type World } from "../shared/world.ts";
 import { previewBuilder, serverBuilder, type Builder } from "./claude.ts";
 import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
@@ -38,11 +38,11 @@ addEventListener("unhandledrejection", (e) => log(`error: ${e.reason}`));
 // ---- The world and its view
 
 let world: World = emptyWorld();
-const view = new WorldScene();
-const panel = new Panel();
-view.scene.add(panel.mesh);
 const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>("view"), antialias: true });
 renderer.xr.enabled = true;
+const view = new WorldScene(renderer);
+const panel = new Panel();
+view.scene.add(panel.mesh);
 renderer.xr.setReferenceSpaceType("local-floor");
 renderer.debug.onShaderError = (gl, program, vertex, fragment) =>
   log(`drawing problem: ${[gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].filter(Boolean).join(" ").slice(0, 600)}`);
@@ -54,6 +54,7 @@ camera.rotation.order = "YXZ";
 const seconds = () => performance.now() / 1000;
 function show(next: World) {
   world = next;
+  $<HTMLSelectElement>("look").value = world.style;
   view.show(world, seconds());
 }
 show(world);
@@ -67,6 +68,12 @@ function resize() {
 }
 addEventListener("resize", resize);
 resize();
+
+$("look").onchange = () => {
+  const style = StyleSchema.parse($<HTMLSelectElement>("look").value);
+  log(`look: ${style}`);
+  show({ ...world, style });
+};
 
 const eye = new THREE.Vector3();
 const forward = new THREE.Vector3();
@@ -158,6 +165,7 @@ else {
   builder = serverBuilder(passcode);
 }
 
+const STAGE: Record<string, string> = { sketch: "Sketching", detail: "Adding detail" };
 const earlier: string[] = [];
 let line: Promise<void> = Promise.resolve();
 
@@ -209,18 +217,20 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
           if (changes++ === 0) {
             log(`first change after ${since()}`);
             $("ideas").hidden = true;
+            view.form(null, eye);
           }
-          working.say(`${heard} Building, ${changes} ${changes === 1 ? "change" : "changes"} so far…`);
+          working.say(`${heard} ${STAGE[event.op.op] ?? "Building"}…`);
           show(result.world);
         }
       },
     );
+    show(finishDrafts(world));
     log(`finished after ${since()}, ${changes} changes`);
     if (changes) earlier.push(said);
     if (cutShort) outcome = "That was a lot, so I stopped partway.";
     else outcome = (changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way.");
   } catch (error) {
-    show(before);
+    show({ ...before, style: world.style });
     const message = error instanceof Error ? error.message : "Something went wrong.";
     log(`failed after ${since()}: ${message}`);
     outcome = `${message} Nothing was changed.`;

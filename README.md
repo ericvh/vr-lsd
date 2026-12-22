@@ -17,6 +17,8 @@ Open the "On the headset" link in the headset's browser, press **Enter in VR** a
 
 The link goes through a temporary public address, because headsets only allow immersive pages over https. Anyone with the full link can spend your Claude credit until you stop the server with Ctrl+C.
 
+Each new thing appears first as a wireframe sketch, fills in with its main shapes, then gains detail. **Look** sets how finished things are drawn: wireframe, cartoon or realistic. In VR, ask for it out loud, for example "make it look realistic".
+
 `npm start` runs the server for this computer only.
 
 While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to Claude.
@@ -42,7 +44,7 @@ Claude can only send the changes listed in `shared/world.ts`. It never sends cod
 
 ```sh
 npm test                                         # world format and server
-npm run build && npm run test:browser            # page and emulated headset, needs Chrome (set CHROME to its path)
+npm run build && npm run test:browser            # page, headset and looks, needs Chrome (set CHROME to its path)
 npm run build:preview && npm run test:preview    # the claude.ai version
 ```
 
