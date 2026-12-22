@@ -27,10 +27,11 @@ After each request, the page shows the tokens it used, about what it cost, and t
 
 ## Choosing the AI
 
-**AI** at the top of the page sets who builds the world, for this browser only:
+On a first visit the page walks you through connecting an AI: pick one, sign in or paste a key, test it, and choose a model. **Just look around** skips this. The **AI** button at the top opens the same steps later. The choice is for this browser only:
 
 - **This page's server** uses the credentials the server was started with. It appears when you open the full link.
-- **Claude, OpenAI or Gemini** with your own key. The page calls the service directly, so no server of ours is involved. The key is kept in this browser's storage, unencrypted, until you press **Remove key**. Untick **Remember on this device** to drop it when the tab closes. Use a separate key with a low spending limit.
+- **OpenRouter**, one account for many companies' models. You sign in on its site and come back connected, with no key to copy, so it is the easiest choice in a headset. Your requests pass through OpenRouter.
+- **Claude, OpenAI or Gemini** with your own key. The page calls the service directly, so no server of ours is involved. The key is kept in this browser's storage, unencrypted, until you press **Remove key**. Untick **Remember on this device** to drop it when the tab closes. Use a separate key with a low spending limit. On Vision Pro, copy the key on a Mac or iPhone that uses the same Apple Account, then paste it in the headset.
 - **My own server**, for any program that uses OpenAI's chat format, such as Ollama, LM Studio, vLLM or llama.cpp. It must allow requests from this page's address (for Ollama, set `OLLAMA_ORIGINS`), and it needs an https address, because Safari blocks plain http from a secure page.
 
 For a model with no https address, run this project's server beside it instead, and the headset only talks to this server:
@@ -71,7 +72,7 @@ While you are in VR the microphone stays open, and the browser's own speech reco
 
 - `shared/` has the saved world format, the allowed changes, the instructions and the code that asks each AI. It knows nothing about browsers, so an app can reuse it.
 - `server/` holds the server's credentials and streams changes back as they are written.
-- `web/connect.ts` holds each person's own keys. They never become part of the world.
+- `web/connect.ts` runs the setup steps and holds each person's own keys, and `web/signin.ts` signs in to OpenRouter. They never become part of the world.
 - `web/` draws the world and handles voice and pointing.
 - `web/viewer.ts` is the page inside a shared copy. It has no code for asking Claude, talking or editing, and its security policy makes the browser refuse every network request.
 

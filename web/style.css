@@ -20,8 +20,8 @@ button, input, select { min-height: 44px; border: 0; border-radius: 22px; paddin
 button { cursor: pointer; }
 button:hover { background: rgb(52 44 84 / .9); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#enter, #make, #ai-connect { background: var(--accent); color: #2a1a2e; font-weight: 600; }
-#enter:hover, #make:hover, #ai-connect:hover { background: #ffdcc2; }
+#enter, #make, #ai-next { background: var(--accent); color: #2a1a2e; font-weight: 600; }
+#enter:hover, #make:hover, #ai-next:hover { background: #ffdcc2; }
 #ask { display: flex; gap: 8px; }
 #said { flex: 1; }
 #said::placeholder { color: rgb(255 247 238 / .65); }
@@ -41,17 +41,28 @@ summary { width: fit-content; margin: 0 auto; cursor: pointer; font-variant-nume
 dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 20px; overflow: auto; border: 0; border-radius: 22px; background: #221c3a; color: var(--ink); }
 dialog::backdrop { background: rgb(10 8 24 / .6); }
 dialog h2 { margin: 0; font-size: 20px; line-height: 1.2; }
-dialog form, #ai-fields { display: grid; gap: 14px; }
+dialog form, #ai-pick, #ai-fields { display: grid; gap: 14px; }
 dialog label { display: grid; gap: 4px; font-weight: 600; }
 dialog :is(input, select) { width: 100%; background: #37305a; font-weight: 400; }
 dialog .tick { display: flex; align-items: center; gap: 10px; font-weight: 400; }
 dialog .tick input { width: 20px; min-height: 20px; accent-color: var(--accent); }
 dialog small, dialog p { margin: 0; font-size: 14px; font-weight: 400; }
 dialog a { color: var(--accent); }
+dialog [hidden] { display: none !important; }
+dialog ol { margin: 0; padding-left: 20px; font-size: 14px; }
+dialog li + li { margin-top: 6px; }
+#ai-title:focus { outline: none; }
+#ai-choices { display: grid; gap: 8px; }
+#ai-choices button { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 18px; background: #37305a; text-align: left; }
+#ai-choices button:hover, #ai-buttons button:hover { background: #463d70; }
+#ai-choices small { grid-column: 1 / -1; }
+#ai-choices em { color: var(--accent); font-size: 14px; font-style: normal; }
+#ai-signin { background: var(--accent); color: #2a1a2e; font-weight: 600; }
+#ai-signin:hover, #ai-buttons #ai-next:hover { background: #ffdcc2; }
 #ai-problem { color: var(--accent); overflow-wrap: anywhere; }
 #ai-problem:empty { display: none; }
-#ai-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#ai-buttons { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 20px; background: #221c3a; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 #ai-buttons button { background: #37305a; }
-#ai-buttons #ai-connect { background: var(--accent); }
+#ai-buttons #ai-next { background: var(--accent); }
 #ai-forget { margin-right: auto; }
 @media (max-width: 560px) { #ideas button:nth-child(n+3) { display: none; } #talk { padding: 0 12px; } }

@@ -189,7 +189,7 @@ function account(said: string, usage: Usage) {
     ? "These are estimates from the length of the text. claude.ai does not tell this page the real counts, and Claude's thinking is left out. It counts toward your Claude plan's limits."
     : total.estimated
       ? "Some of these are estimates from the length of the text, because the AI service did not report its counts."
-      : "Token counts come from the AI service. Costs use list prices, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
+      : "Token counts come from the AI service. Costs use list prices, or what the service reported, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
   $("usage").hidden = false;
 }
 
@@ -203,6 +203,7 @@ function pointAlong(ray: THREE.Ray) {
 
 let builder: Builder | null = null;
 let chooseAI = () => {};
+const ASIDE = "world-aside"; // holds the world while the person is away signing in
 if (PREVIEW) builder = previewBuilder();
 else {
   let passcode = decodeURIComponent(location.hash.slice(1));
@@ -212,10 +213,21 @@ else {
   } catch {
     // Private browsing can refuse storage. The link still works until it is reloaded.
   }
-  chooseAI = setUpConnections(passcode !== "", (choice, label) => {
+  const use: Parameters<typeof setUpConnections>[1]["use"] = (choice, label) => {
     builder = choice === null ? null : choice === "server" ? serverBuilder(passcode) : directBuilder(choice);
     $("ai-open").textContent = choice === null ? "Choose an AI" : `AI: ${label}`;
     log(choice === null ? "no AI chosen" : `AI: ${label}${choice === "server" ? "" : `, ${choice.model}`}`);
+  };
+  chooseAI = setUpConnections(passcode !== "", {
+    use,
+    ready: () => $("bar").hidden && tell(world.things.length ? "Ready. Say or type what should change." : "Ready. Click a spot, then say or type what should be there."),
+    leaving() {
+      try {
+        sessionStorage.setItem(ASIDE, JSON.stringify({ world: finishDrafts(world), typed: saidInput.value }));
+      } catch {
+        // Signing in needs this storage too, and says so.
+      }
+    },
   });
   $("ai-open").hidden = false;
 }
@@ -485,3 +497,10 @@ const restore = (data: unknown) => {
 };
 if (hot?.ready) hot.ready(restore);
 else restore(hot?.data);
+try {
+  // Signing in to an AI service leaves this page and comes back.
+  restore(JSON.parse(sessionStorage.getItem(ASIDE) ?? "null"));
+  sessionStorage.removeItem(ASIDE);
+} catch {
+  // Nothing was put aside.
+}

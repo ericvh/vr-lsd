@@ -22,7 +22,7 @@ export interface ChatService {
   model: string;
   /** Asks for quick answers. Many small models do not know this setting, so leave it out for those. */
   effort?: string;
-  /** Whether the list prices in usage.ts apply. */
+  /** Whether the list prices in usage.ts apply. If not, a cost shows only when the service reports one. */
   priced: boolean;
 }
 
@@ -100,6 +100,8 @@ interface ChatUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
+  /** Dollars. OpenRouter reports this. */
+  cost?: number;
   prompt_tokens_details?: { cached_tokens?: number } | null;
 }
 interface ChatChunk {
@@ -117,7 +119,7 @@ function chatUsage(u: ChatUsage, service: ChatService): Usage {
     [{ input_tokens: read - cached, cache_read_input_tokens: cached, cache_creation_input_tokens: 0, output_tokens: wrote }],
     service.model,
   );
-  return service.priced ? usage : { ...usage, cost: null };
+  return service.priced ? usage : { ...usage, cost: u.cost ?? null };
 }
 
 async function* serverSentEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<ChatChunk> {
