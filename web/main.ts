@@ -84,7 +84,7 @@ $("look").onchange = () => {
 };
 
 $("share").onclick = async () => {
-  if (!$("bar").hidden) return tell("Wait until Claude is done, then share.");
+  if (!$("bar").hidden) return tell("Wait until it is finished building, then share.");
   if (!world.things.length) return tell("Make something first, then share it.");
   tell(await shareCopy(world));
 };

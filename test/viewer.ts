@@ -75,7 +75,7 @@ async function makeACopy(): Promise<string> {
   await says("Make something first");
   await page.fill("#said", "put a glowing forest over there");
   await page.click("#make");
-  await says("Claude is thinking");
+  await says("Thinking");
   await page.click("#share");
   await says("glowing forest is growing");
   const saving = page.waitForEvent("download");
