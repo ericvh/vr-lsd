@@ -6,6 +6,7 @@ import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
 import { Panel } from "./panel.ts";
 import { keyboard, Mover } from "./move.ts";
+import { shareCopy } from "./share.ts";
 import { addUsage, describeUsage, dollars, type Usage } from "../shared/usage.ts";
 
 const PREVIEW = import.meta.env.MODE === "artifact";
@@ -80,6 +81,12 @@ $("look").onchange = () => {
   log(`look: ${style}`);
   show({ ...world, style });
   $("look").blur(); // so the arrow keys walk again instead of changing the look
+};
+
+$("share").onclick = async () => {
+  if (!$("bar").hidden) return tell("Wait until Claude is done, then share.");
+  if (!world.things.length) return tell("Make something first, then share it.");
+  tell(await shareCopy(world));
 };
 
 const eye = new THREE.Vector3();
