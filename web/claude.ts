@@ -1,7 +1,10 @@
-// Two ways to reach Claude: this project's server, or the viewer's own Claude account inside a claude.ai page.
+// Ways to reach an AI: this project's server, straight from this page with the person's own key,
+// or the viewer's own Claude account inside a claude.ai page.
 import { SYSTEM, userMessage, type SpeakRequest } from "../shared/prompt.ts";
 import { ReplyReader, type ReplyEvent } from "../shared/reply.ts";
 import { estimateUsage, type Usage } from "../shared/usage.ts";
+import { askChat, type Ask, type AskEvent } from "../shared/ask.ts";
+import { PROVIDERS, type Connection } from "./connect.ts";
 
 export type BuilderEvent = ReplyEvent | { type: "usage"; usage: Usage };
 
@@ -9,8 +12,6 @@ export interface Builder {
   /** Calls onEvent as changes arrive. Resolves to true if the reply was cut short. Throws with a readable message. */
   speak(request: SpeakRequest, onEvent: (event: BuilderEvent) => void): Promise<boolean>;
 }
-
-type ServerEvent = BuilderEvent | { type: "done"; cutShort: boolean } | { type: "error"; message: string };
 
 export function serverBuilder(passcode: string): Builder {
   return {
@@ -35,7 +36,7 @@ export function serverBuilder(passcode: string): Builder {
         buffer = done ? "" : lines.pop()!;
         for (const line of lines) {
           if (!line.trim()) continue;
-          let event: ServerEvent;
+          let event: AskEvent;
           try {
             event = JSON.parse(line);
           } catch {
@@ -47,6 +48,29 @@ export function serverBuilder(passcode: string): Builder {
         }
         if (done) throw new Error("The connection dropped.");
       }
+    },
+  };
+}
+
+/** Talks to the chosen service directly. Nothing passes through this project's server. */
+export function directBuilder(to: Connection): Builder {
+  const { name, effort, priced } = PROVIDERS[to.provider];
+  const connect = async (): Promise<Ask> => {
+    if (to.provider !== "claude") return askChat({ name, url: to.url, key: to.key, model: to.model, effort, priced });
+    // Loaded only when needed, because it is a large library.
+    const [{ default: Anthropic }, { askClaude }] = await Promise.all([import("@anthropic-ai/sdk"), import("../shared/ask-claude.ts")]);
+    return askClaude(new Anthropic({ apiKey: to.key, dangerouslyAllowBrowser: true }), { model: to.model, effort });
+  };
+  let ask: Promise<Ask> | undefined;
+  return {
+    async speak(request, onEvent) {
+      ask ??= connect();
+      for await (const event of (await ask)(request, new AbortController().signal)) {
+        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "done") return event.cutShort;
+        onEvent(event);
+      }
+      throw new Error("The connection dropped.");
     },
   };
 }

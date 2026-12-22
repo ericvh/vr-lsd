@@ -25,24 +25,43 @@ After each request, the page shows the tokens it used, about what it cost, and t
 
 `npm start` runs the server for this computer only.
 
-While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to Claude.
+## Choosing the AI
+
+**AI** at the top of the page sets who builds the world, for this browser only:
+
+- **This page's server** uses the credentials the server was started with. It appears when you open the full link.
+- **Claude, OpenAI or Gemini** with your own key. The page calls the service directly, so no server of ours is involved. The key is kept in this browser's storage, unencrypted, until you press **Remove key**. Untick **Remember on this device** to drop it when the tab closes. Use a separate key with a low spending limit.
+- **My own server**, for any program that uses OpenAI's chat format, such as Ollama, LM Studio, vLLM or llama.cpp. It must allow requests from this page's address (for Ollama, set `OLLAMA_ORIGINS`), and it needs an https address, because Safari blocks plain http from a secure page.
+
+For a model with no https address, run this project's server beside it instead, and the headset only talks to this server:
+
+```sh
+WORLD_API_URL=http://localhost:11434/v1 WORLD_MODEL=your-model npm run headset
+```
+
+Give a local model room to read the whole world. Ollama's default context is small, so set `OLLAMA_CONTEXT_LENGTH` to 16000 or more. Small models may ignore some instructions; changes that cannot be used are skipped.
+
+While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to the AI.
 
 ## Settings
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `WORLD_MODEL` | Claude model | `claude-opus-5-6` |
+| `WORLD_API_URL` | Use another AI through the server: the address of any service that uses OpenAI's chat format, ending before `/chat/completions` | Claude |
+| `WORLD_API_KEY` | Its key, if it needs one | none |
+| `WORLD_MODEL` | The model. Required with `WORLD_API_URL` | `claude-opus-5-6` |
 | `WORLD_EFFORT` | `low` to `max`. Higher is slower | `low` |
 | `PORT` | Server port | `8787` |
 | `PASSCODE` | The part of the link after `#` | new each start |
 
 ## How it fits together
 
-- `shared/` has the saved world format, the allowed changes and Claude's instructions. It knows nothing about browsers, so an app can reuse it.
-- `server/` holds the Claude credentials and streams changes back as they are written.
+- `shared/` has the saved world format, the allowed changes, the instructions and the code that asks each AI. It knows nothing about browsers, so an app can reuse it.
+- `server/` holds the server's credentials and streams changes back as they are written.
+- `web/connect.ts` holds each person's own keys. They never become part of the world.
 - `web/` draws the world and handles voice and pointing.
 
-Claude can only send the changes listed in `shared/world.ts`. It never sends code to run.
+The AI can only send the changes listed in `shared/world.ts`. It never sends code to run.
 
 ## Checks
 
@@ -52,4 +71,4 @@ npm run build && npm run test:browser            # page, headset and looks, need
 npm run build:preview && npm run test:preview    # the claude.ai version
 ```
 
-The tests use hand-written stand-ins for Claude's replies.
+The tests use hand-written stand-ins for the replies. Nothing here has run against a real model yet.

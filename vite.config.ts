@@ -18,6 +18,19 @@ const oneDocument: Plugin = {
   },
 };
 
+/** The page can hold API keys, so only its own scripts may run in it. It may still call any AI server. */
+const onlyOwnScripts: Plugin = {
+  name: "only-own-scripts",
+  apply: "build",
+  transformIndexHtml: (html, { filename }) =>
+    filename.endsWith("index.html")
+      ? html.replace(
+          '<meta charset="utf-8">',
+          `$&\n<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: http:; object-src 'none'; base-uri 'none'">`,
+        )
+      : html,
+};
+
 // "vite build" makes the site the server hosts.
 // "vite build --mode artifact" makes the claude.ai preview, which loads three.js from a CDN.
 export default defineConfig(({ mode }) => {
@@ -25,7 +38,7 @@ export default defineConfig(({ mode }) => {
   return {
     root: "web",
     base: "./",
-    plugins: preview ? [oneDocument] : [],
+    plugins: preview ? [oneDocument] : [onlyOwnScripts],
     server: { proxy: { "/api": "http://localhost:8787" } },
     build: {
       outDir: preview ? "../dist-preview" : "../dist",

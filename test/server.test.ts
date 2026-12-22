@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { askChat, type AskEvent, type ChatService } from "../shared/ask.ts";
+import { askClaude } from "../shared/ask-claude.ts";
+import { fakeChat } from "./fake-chat.ts";
 import { createApp } from "../server/app.ts";
 import { emptyWorld } from "../shared/world.ts";
 import { fakeClaude } from "./fake-claude.ts";
+import { ReplyReader } from "../shared/reply.ts";
 import { countUsage, describeUsage, estimateUsage } from "../shared/usage.ts";
 import { FOREST } from "./replies.ts";
 
@@ -21,7 +25,7 @@ async function setUp(t: test.TestContext) {
         { type: "fallback_message", model: "claude-opus-4-8", input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100 },
       ] } }
     : { text: FOREST });
-  const app = createApp(claude.client, "secret");
+  const app = createApp(askClaude(claude.client), "secret");
   await new Promise<void>((ok) => app.listen(0, "127.0.0.1", ok));
   t.after(() => (app.close(), claude.close()));
   const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
@@ -71,6 +75,50 @@ test("unknown prices and guesses are never shown as costs", () => {
   assert.equal(countUsage([attempt], "claude-something-new").cost, null);
   assert.equal(countUsage([attempt], "claude-opus-5-6-20261201").cost, countUsage([attempt], "claude-opus-5-6").cost);
   assert.equal(describeUsage(estimateUsage("x".repeat(9000), "y".repeat(3000))), "roughly 4,000 tokens");
+});
+
+const collect = async (service: Partial<ChatService> & { url: string }, said = "a forest") => {
+  const ask = askChat({ name: "Other AI", key: "k", model: "gpt-6.2-sol", effort: "low", priced: true, ...service });
+  const events: AskEvent[] = [];
+  for await (const event of ask(request(said) as never, new AbortController().signal)) events.push(event);
+  return events;
+};
+
+test("other AI services build the same way, with their own counts and prices", async (t) => {
+  const chat = await fakeChat(() => ({ text: `<think>maybe {"op":"remove","id":"x"}</think>\n${FOREST}` }));
+  t.after(chat.close);
+  const events = await collect(chat);
+  assert.deepEqual(events.map((e) => e.type), ["op", "op", "op", "op", "say", "usage", "done"]);
+  const usage = events.find((e) => e.type === "usage")!.usage;
+  // 1,000 read with 400 cached. Hidden thinking counts as written: 1,700 total less 1,000 read.
+  assert.deepEqual({ ...usage, cost: 0 }, { read: 1000, cached: 400, wrote: 700, cost: 0, estimated: false });
+  assert.ok(Math.abs(usage.cost! - (600 * 2 + 400 * 0.1 + 700 * 10) / 1e6) < 1e-9);
+  assert.equal(chat.requests[0]!.authorization, "Bearer k");
+  assert.equal(chat.requests[0]!.reasoning_effort, "low");
+  assert.equal((await collect({ url: chat.url, priced: false })).find((e) => e.type === "usage")!.usage.cost, null);
+});
+
+test("weaker services and servers are handled gracefully", async (t) => {
+  const chat = await fakeChat((said) =>
+    said.includes("no key") ? { status: 401 }
+    : said.includes("no counts") ? { text: FOREST, usage: null }
+    : said.includes("forever") ? { text: '{"op":"remove","id":"x"}\n'.repeat(5000) }
+    : said.includes("wrapped") ? { text: "```json\n" + JSON.stringify({ changes: FOREST.split("\n").filter((l) => l.includes('"op"')).map((l) => JSON.parse(l)), say: "Done." }, null, 2) + "\n```" }
+    : { text: FOREST, refuseEffort: true });
+  t.after(chat.close);
+  assert.match(((await collect(chat, "no key")).at(-1) as { message: string }).message, /did not accept the key/);
+  assert.equal((await collect(chat, "no counts")).find((e) => e.type === "usage")!.usage.estimated, true);
+  assert.deepEqual((await collect(chat, "wrapped")).map((e) => e.type), ["op", "op", "op", "op", "say", "usage", "done"]);
+  const long = await collect(chat, "forever");
+  assert.ok(long.length < 70, "a reply that never ends must be stopped");
+  assert.deepEqual(long.at(-1), { type: "done", cutShort: true });
+  assert.equal((await collect(chat, "old model")).filter((e) => e.type === "op").length, 4);
+  assert.match(((await collect({ url: "http://127.0.0.1:9" })).at(-1) as { message: string }).message, /could not be reached/);
+});
+
+test("a change broken off inside a string does not swallow the next one", () => {
+  const events = new ReplyReader().push('{"op":"add","thing":{"id":"a\n{"op":"remove","id":"b"}\n');
+  assert.deepEqual(events.map((e) => e.type), ["skipped", "op"]);
 });
 
 test("strangers and malformed requests never reach Claude", async (t) => {

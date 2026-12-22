@@ -1,4 +1,4 @@
-// Reads Claude's reply while it is still arriving, so each change shows as soon as it is complete.
+// Reads the AI's reply while it is still arriving, so each change shows as soon as it is complete.
 // The reply is one JSON object per line: changes first, then {"say": "..."}.
 import { LIMITS, OpSchema, type Op } from "./world.ts";
 
@@ -21,13 +21,23 @@ export class ReplyReader {
     return this.#depth > 0;
   }
 
+  /** True when it has written so many changes that the rest would be ignored. */
+  get full() {
+    return this.#ops > LIMITS.opsPerRequest;
+  }
+
   /** Feed the next piece of text and get whatever it completed. */
   push(chunk: string): ReplyEvent[] {
     this.#text += chunk;
     const out: ReplyEvent[] = [];
     for (; this.#scanned < this.#text.length; this.#scanned++) {
       const c = this.#text[this.#scanned];
-      if (this.#inString) {
+      if (this.#inString && c === "\n") {
+        // Strings never hold a bare line break, so this change was broken off. Start again on the new line.
+        this.#inString = this.#escaped = false;
+        this.#depth = 0;
+        out.push({ type: "skipped", reason: "unfinished change" });
+      } else if (this.#inString) {
         if (this.#escaped) this.#escaped = false;
         else if (c === "\\") this.#escaped = true;
         else if (c === '"') this.#inString = false;
@@ -48,6 +58,18 @@ export class ReplyReader {
       value = JSON.parse(json);
     } catch {
       return [{ type: "skipped", reason: "unreadable change" }];
+    }
+    return this.#take(value, true);
+  }
+
+  #take(value: unknown, outer: boolean): ReplyEvent[] {
+    if (outer && typeof value === "object" && value !== null && !("op" in value)) {
+      // Weaker models like to wrap everything, as in {"changes":[...]}.
+      const list = Object.values(value).find((v) => Array.isArray(v) && v.some((o) => o && typeof o === "object" && "op" in o));
+      if (list) {
+        const say = "say" in value ? this.#take({ say: value.say }, false) : [];
+        return [...(list as unknown[]).flatMap((v) => this.#take(v, false)), ...say];
+      }
     }
     if (typeof value === "object" && value !== null && "say" in value) {
       return typeof value.say === "string" ? [{ type: "say", text: value.say.slice(0, 300) }] : [];
