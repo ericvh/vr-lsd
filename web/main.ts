@@ -5,6 +5,7 @@ import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
 import { Panel } from "./panel.ts";
 import { keyboard, Mover } from "./move.ts";
+import { addUsage, describeUsage, dollars, type Usage } from "../shared/usage.ts";
 
 const PREVIEW = import.meta.env.MODE === "artifact";
 const HELP_VR = "Look at a spot. Pinch or pull the trigger, and hold while you say what should be there.";
@@ -156,6 +157,31 @@ function showWorking(at: Vec3) {
   };
 }
 
+// ---- What each request used
+
+const spent: { said: string; usage: Usage }[] = [];
+function account(said: string, usage: Usage) {
+  spent.push({ said, usage });
+  log(`used: ${usage.read} read (${usage.cached} from cache), ${usage.wrote} written${usage.cost === null ? "" : `, about ${dollars(usage.cost)}`}${usage.estimated ? ", estimated" : ""}`);
+  const total = addUsage(spent.map((s) => s.usage));
+  $("spent").textContent = `Last: ${describeUsage(usage)}. Total: ${describeUsage(total)}`;
+  const row = (kind: "td" | "th", ...cells: string[]) => {
+    const tr = document.createElement("tr");
+    for (const text of cells) tr.append(Object.assign(document.createElement(kind), { textContent: text }));
+    return tr;
+  };
+  const cells = (u: Usage) => [u.read.toLocaleString("en-US"), u.wrote.toLocaleString("en-US"), ...(u.estimated ? [] : [u.cost === null ? "unknown" : dollars(u.cost)])];
+  $("requests").replaceChildren(
+    row("th", "Request", "Read", "Written", ...(total.estimated ? [] : ["Cost"])),
+    ...spent.map((s) => row("td", s.said, ...cells(s.usage))).reverse(),
+    row("th", "Total", ...cells(total)),
+  );
+  $("fine-print").textContent = total.estimated
+    ? "These are estimates from the length of the text. claude.ai does not tell this page the real counts, and Claude's thinking is left out. It counts toward your Claude plan's limits."
+    : "Token counts come from Claude. Costs use list prices, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
+  $("usage").hidden = false;
+}
+
 // ---- Asking Claude
 
 let pointing: { at: Vec3; thingId: string | null } | null = null;
@@ -207,6 +233,7 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
   let changes = 0;
   let answer = "";
   let problem = "";
+  let usage: Usage | null = null;
   log(`asked: "${said}"`);
   const ahead = where.standing.map((v, i) => v + where.facing[i]! * 7) as Vec3;
   const working = showWorking(where.spot?.at ?? ahead);
@@ -226,6 +253,7 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
       },
       (event) => {
         if (event.type === "say") answer = event.text;
+        else if (event.type === "usage") account(said, (usage = event.usage));
         else if (event.type === "skipped") log(`skipped: ${event.reason}`);
         else {
           const result = applyOp(world, event.op);
@@ -256,7 +284,9 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
     outcome = `${message} Nothing was changed.`;
   }
   working.stop();
-  if (!talking) tell(outcome);
+  if (talking) return;
+  tell(outcome);
+  if (usage) panel.say(`${outcome} (${describeUsage(usage)})`); // in VR the page is out of sight
 }
 
 // ---- Talking

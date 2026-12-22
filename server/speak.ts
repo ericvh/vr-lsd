@@ -2,8 +2,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM, userMessage, type SpeakRequest } from "../shared/prompt.ts";
 import { ReplyReader, type ReplyEvent } from "../shared/reply.ts";
+import { countUsage, type Usage } from "../shared/usage.ts";
 
-export type ServerEvent = ReplyEvent | { type: "done"; cutShort: boolean } | { type: "error"; message: string };
+export type ServerEvent = ReplyEvent | { type: "usage"; usage: Usage } | { type: "done"; cutShort: boolean } | { type: "error"; message: string };
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const model = process.env.WORLD_MODEL || "claude-opus-5-6";
@@ -15,6 +16,13 @@ export async function* speak(
   signal: AbortSignal,
 ): AsyncGenerator<ServerEvent> {
   const reader = new ReplyReader();
+  let message: Anthropic.Beta.BetaMessage | undefined;
+  // What was used so far, or nothing if Claude never started. A request that breaks off still costs money.
+  const used = function* (): Generator<ServerEvent> {
+    if (!message) return;
+    const { usage } = message;
+    yield { type: "usage", usage: countUsage(usage.iterations?.length ? usage.iterations : [usage], message.model) };
+  };
   try {
     const stream = client.beta.messages.stream(
       {
@@ -30,16 +38,20 @@ export async function* speak(
       { signal },
     );
     for await (const event of stream) {
+      message = stream.currentMessage ?? message;
       if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
         yield* reader.push(event.delta.text);
       }
     }
-    const { stop_reason } = await stream.finalMessage();
+    message = await stream.finalMessage();
+    const { stop_reason } = message;
+    yield* used();
     if (stop_reason === "refusal") yield { type: "error", message: "Claude declined that one. Try asking another way." };
     else yield { type: "done", cutShort: stop_reason === "max_tokens" || reader.unfinished };
   } catch (error) {
     if (signal.aborted) return;
     console.error("Claude request failed:", error instanceof Error ? error.message : error);
+    yield* used();
     yield { type: "error", message: explain(error) };
   }
 }

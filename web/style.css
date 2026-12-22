@@ -7,7 +7,7 @@ header { position: fixed; inset: 16px 16px auto; display: flex; justify-content:
 h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.1; text-shadow: 0 1px 12px rgb(0 0 0 / .5); }
 main { position: fixed; inset: auto 16px 16px; max-width: 680px; margin-inline: auto; display: grid; gap: 10px; pointer-events: none; }
 #settings { display: flex; align-items: center; gap: 8px; }
-header button, select, #ideas button, #ask, #notes > * { pointer-events: auto; }
+header button, select, #ideas button, #ask, details > * { pointer-events: auto; }
 #caption { margin: 0 auto; border-radius: 18px; background: var(--shade); text-align: center; overflow: hidden; overflow-wrap: anywhere; }
 #caption p { margin: 0; padding: 8px 16px; }
 #elapsed { font-variant-numeric: tabular-nums; opacity: .75; }
@@ -30,7 +30,12 @@ button:hover { background: rgb(52 44 84 / .9); }
 #keys { margin: 0; font-size: 14px; text-align: center; text-shadow: 0 1px 8px #000; }
 kbd { font: inherit; font-weight: 600; }
 @media (hover: none) { #keys { display: none; } }
-#notes { font-size: 14px; text-align: center; }
-#notes summary { cursor: pointer; text-shadow: 0 1px 8px #000; }
+details { font-size: 14px; text-align: center; }
+summary { width: fit-content; margin: 0 auto; cursor: pointer; font-variant-numeric: tabular-nums; text-shadow: 0 1px 8px #000; }
 #log { max-height: 30dvh; margin: 8px 0; padding: 12px; overflow: auto; border-radius: 12px; background: var(--shade); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+#usage div { max-height: 30dvh; margin-top: 8px; padding: 12px; overflow: auto; border-radius: 12px; background: var(--shade); text-align: left; }
+#requests { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#requests :is(td, th) { padding: 4px 0 4px 16px; text-align: right; vertical-align: top; }
+#requests :is(td, th):first-child { padding-left: 0; text-align: left; overflow-wrap: anywhere; }
+#fine-print { margin: 8px 0 0; }
 @media (max-width: 560px) { #ideas button:nth-child(n+3) { display: none; } #talk { padding: 0 12px; } }

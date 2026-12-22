@@ -79,6 +79,12 @@ async function onScreen() {
   await page.click("#make");
   await status(page, "glowing forest is growing");
   const world = JSON.parse(claude.requests[3]!.messages[0].content.split("\n")[1]);
+  // 3,000 read and 1,500 written each time, at $0.0344. The declined one counts too.
+  assert.equal(await page.textContent("#spent"), "Last: 4,500 tokens, about $0.034. Total: 18,000 tokens, about $0.138");
+  assert.equal(await page.locator("#requests tr").count(), 6);
+  await page.click("#spent");
+  await page.waitForTimeout(300);
+  await shoot(page, "12-usage");
   assert.equal(world.things.length, 2, "the failed request must leave nothing behind");
 }
 

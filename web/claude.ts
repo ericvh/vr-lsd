@@ -1,13 +1,16 @@
 // Two ways to reach Claude: this project's server, or the viewer's own Claude account inside a claude.ai page.
 import { SYSTEM, userMessage, type SpeakRequest } from "../shared/prompt.ts";
 import { ReplyReader, type ReplyEvent } from "../shared/reply.ts";
+import { estimateUsage, type Usage } from "../shared/usage.ts";
+
+export type BuilderEvent = ReplyEvent | { type: "usage"; usage: Usage };
 
 export interface Builder {
   /** Calls onEvent as changes arrive. Resolves to true if the reply was cut short. Throws with a readable message. */
-  speak(request: SpeakRequest, onEvent: (event: ReplyEvent) => void): Promise<boolean>;
+  speak(request: SpeakRequest, onEvent: (event: BuilderEvent) => void): Promise<boolean>;
 }
 
-type ServerEvent = ReplyEvent | { type: "done"; cutShort: boolean } | { type: "error"; message: string };
+type ServerEvent = BuilderEvent | { type: "done"; cutShort: boolean } | { type: "error"; message: string };
 
 export function serverBuilder(passcode: string): Builder {
   return {
@@ -74,23 +77,28 @@ export function previewBuilder(): Builder {
       const sample = await window.claude?.use("sample");
       if (!sample) throw new Error("Claude is not available on this page. Open it while signed in to claude.ai.");
       const reader = new ReplyReader();
+      const prompt = `${SYSTEM}\n\n---\n\n${userMessage(request)}`;
       let seen = 0;
+      let received = "";
       const take = (all: string) => {
         // Until the answer starts, the page passes a placeholder such as "Thinking..." instead.
         if (all.length <= seen || !all.includes("{")) return;
         const events = reader.push(all.slice(seen));
         seen = all.length;
+        received = all;
         events.forEach(onEvent);
       };
       try {
-        const reply = await sample(`${SYSTEM}\n\n---\n\n${userMessage(request)}`, {
+        const reply = await sample(prompt, {
           onText: ({ text }) => take(text),
           cache: false,
         });
         take(reply.text);
+        onEvent({ type: "usage", usage: estimateUsage(prompt, received) });
         return reply.truncated || reader.unfinished;
       } catch (error) {
         const code = (error as { code?: string }).code;
+        if (received) onEvent({ type: "usage", usage: estimateUsage(prompt, received) });
         if (code === "not_granted") throw new Error("This page needs your permission to ask Claude.");
         if (code === "rate_limited") throw new Error("Claude is busy. Wait a moment and try again.");
         throw new Error("Claude could not answer that. Try again.");

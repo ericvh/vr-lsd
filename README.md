@@ -21,6 +21,8 @@ Each new thing appears first as a wireframe sketch, fills in with its main shape
 
 On a screen, walk with W A S D or the arrow keys, hold Shift to run, and drag to look. Press Enter to type a request, and Escape to go back to walking.
 
+After each request, the page shows the tokens it used, about what it cost, and the total since the page was opened. Click that line for every request. Costs use list prices kept in `shared/usage.ts`; if another model took over a declined request, both are counted, so the figure can be slightly high. The claude.ai preview gets no real counts, so it shows rough estimates and no cost.
+
 `npm start` runs the server for this computer only.
 
 While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to Claude.
