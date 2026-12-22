@@ -8,19 +8,35 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<canvas id="view" aria-label="The world. Drag to look around, click to choose a spot."></canvas>
+<canvas id="view" aria-label="The world. Drag to look around, click to choose a spot, W A S D or arrow keys to walk."></canvas>
 <header>
   <h1>Say it into being</h1>
-  <button id="enter" hidden>Enter in VR</button>
+  <div id="settings">
+    <label for="look">Look</label>
+    <select id="look">
+      <option value="wireframe">Wireframe</option>
+      <option value="cartoon" selected>Cartoon</option>
+      <option value="realistic">Realistic</option>
+    </select>
+    <button id="enter" hidden>Enter in VR</button>
+  </div>
 </header>
 <main>
-  <p id="status" role="status" aria-live="polite">Click a spot, then say or type what should be there.</p>
+  <div id="caption">
+    <p><span id="status" role="status">Click a spot, then press Enter and type what should be there.</span> <span id="elapsed" aria-hidden="true"></span></p>
+    <div id="bar" hidden></div>
+  </div>
   <div id="ideas" aria-label="Things to try"></div>
   <form id="ask">
     <button type="button" id="talk" hidden aria-label="Hold to talk">Hold to talk</button>
     <input id="said" name="said" autocomplete="off" maxlength="1000" placeholder="Put a glowing forest over there" aria-label="What should be here?">
     <button id="make">Make it</button>
   </form>
+  <p id="keys"><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to run, drag to look, <kbd>Enter</kbd> to type</p>
+  <details id="usage" hidden>
+    <summary id="spent"></summary>
+    <div><table id="requests"></table><p id="fine-print"></p></div>
+  </details>
   <details id="notes">
     <summary>Test notes</summary>
     <pre id="log"></pre>

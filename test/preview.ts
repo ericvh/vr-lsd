@@ -41,7 +41,13 @@ try {
   await page.locator("#talk").click();
   await page.waitForFunction(() => document.getElementById("status")!.textContent!.includes("is growing"));
   assert.match(await page.evaluate(() => (window as any).sent), /They just said:\n"a glowing forest"$/);
-  assert.match((await page.textContent("#log"))!, /2 changes/);
+  assert.match((await page.textContent("#log"))!, /4 changes/);
+  assert.match((await page.textContent("#spent"))!, /^Last: roughly [\d,]+ tokens\. Total: roughly [\d,]+ tokens$/);
+  assert.match((await page.textContent("#fine-print"))!, /estimates/);
+  assert.doesNotMatch((await page.textContent("#usage"))!, /\$/);
+  await page.click("#spent");
+  await page.waitForTimeout(300);
+  if (process.argv[2]) await page.screenshot({ path: `${process.argv[2]}/13-preview-usage.png` });
   assert.deepEqual(errors, []);
   console.log("Preview checks passed.");
 } finally {

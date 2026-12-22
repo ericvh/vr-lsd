@@ -1,20 +1,31 @@
 // Draws a world. The only file that would be replaced by a native app's own renderer.
 import * as THREE from "three";
-import type { Part, Sky, Thing, Vec3, World } from "../shared/world.ts";
+import type { Part, Sky, Style, Thing, Vec3, World } from "../shared/world.ts";
 
 const RAD = Math.PI / 180;
 const GROW_SECONDS = 0.9;
+const SPARKS = 36;
+const GRID_TILE = 10; // meters
+const PATCH_TILE = 4 * GRID_TILE;
 
 // Every shape fits a 1 m cube, so "size" is simply its scale.
-const SHAPES: Record<Part["shape"], THREE.BufferGeometry> = {
+const shapes = (round: number, rings: number): Record<Part["shape"], THREE.BufferGeometry> => ({
   box: new THREE.BoxGeometry(1, 1, 1),
-  sphere: new THREE.SphereGeometry(0.5, 20, 14),
-  cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 18),
-  cone: new THREE.ConeGeometry(0.5, 1, 16),
-  torus: new THREE.TorusGeometry(0.4, 0.1, 10, 32).rotateX(Math.PI / 2).scale(1, 5, 1),
+  sphere: new THREE.SphereGeometry(0.5, round, rings),
+  cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, round),
+  cone: new THREE.ConeGeometry(0.5, 1, round),
+  torus: new THREE.TorusGeometry(0.4, 0.1, Math.ceil(rings * 0.7), round * 2).rotateX(Math.PI / 2).scale(1, 5, 1),
   crystal: new THREE.OctahedronGeometry(0.5),
-  disc: new THREE.CylinderGeometry(0.5, 0.5, 1, 40),
+  disc: new THREE.CylinderGeometry(0.5, 0.5, 1, round * 2),
+});
+// Wireframes look best with few lines, realistic surfaces with smooth curves.
+const SHAPES: Record<Style, ReturnType<typeof shapes>> = {
+  wireframe: shapes(9, 6),
+  cartoon: shapes(20, 14),
+  realistic: shapes(36, 24),
 };
+const OUTLINE = 0.022; // meters of ink around cartoon shapes
+const FADE_SECONDS = 1.6; // how long a sketch lingers while the finished thing fills it in
 
 interface Copy {
   x: number;
@@ -29,8 +40,11 @@ interface Built {
   copies: Copy[];
   meshes: THREE.InstancedMesh[];
   offsets: THREE.Matrix4[];
+  /** Which part each mesh draws, because cartoon parts have a second mesh for their outline. */
+  partOf: number[];
+  /** When each part begins to appear. Later parts wait their turn. */
+  partBorn: number[];
   halos: { points: THREE.Points; at: THREE.Vector3 }[];
-  born: number;
   settled: boolean;
 }
 
@@ -65,19 +79,92 @@ function layOut(thing: Thing): Copy[] {
   });
 }
 
-/** Fine near the person and coarse far away, with faint patches so there is a sense of distance underfoot. */
+/** Fine near the person and coarse far away. It moves with them in whole tiles, so its pattern stays put. */
 function groundShape(): THREE.BufferGeometry {
   const shape = new THREE.RingGeometry(0.0001, 1, 72, 48);
   const at = shape.getAttribute("position");
-  const random = randomFrom("ground");
-  const shades = new Float32Array(at.count * 3);
+  const uv = shape.getAttribute("uv");
   for (let i = 0; i < at.count; i++) {
     const r = Math.hypot(at.getX(i), at.getY(i));
     const stretch = (800 * r ** 4 + 12 * r) / Math.max(r, 1e-6);
     at.setXY(i, at.getX(i) * stretch, at.getY(i) * stretch);
-    shades.fill(0.86 + random() * 0.28, i * 3, i * 3 + 3);
+    uv.setXY(i, at.getX(i) / GRID_TILE, at.getY(i) / GRID_TILE);
   }
-  return shape.setAttribute("color", new THREE.BufferAttribute(shades, 3)).rotateX(-Math.PI / 2);
+  return shape.rotateX(-Math.PI / 2);
+}
+
+/** Faint patches, so there is a sense of distance underfoot. */
+function patchTile(): THREE.Texture {
+  const size = 32;
+  const random = randomFrom("ground");
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) data.fill(255 * (0.78 + random() * 0.22), i * 4, i * 4 + 3).fill(255, i * 4 + 3, i * 4 + 4);
+  const tile = new THREE.DataTexture(data, size, size);
+  tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
+  tile.repeat.setScalar(GRID_TILE / PATCH_TILE);
+  tile.magFilter = THREE.LinearFilter;
+  tile.minFilter = THREE.LinearMipmapLinearFilter;
+  tile.generateMipmaps = true;
+  tile.needsUpdate = true;
+  return tile;
+}
+
+/** One 10 m tile of grid: a line every meter and a stronger one every 5. A texture stays smooth in the distance. */
+function gridTile(): THREE.Texture {
+  const size = 1024;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  for (const strong of [false, true]) {
+    g.fillStyle = strong ? "#fff" : "#777";
+    const width = strong ? 6 : 3;
+    for (let m = 0; m <= GRID_TILE; m++) {
+      if ((m % 5 === 0) !== strong) continue;
+      const at = (m / GRID_TILE) * size - width / 2;
+      g.fillRect(at, 0, width, size);
+      g.fillRect(0, at, size, width);
+    }
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+/** Soft blotches that keep realistic surfaces from looking like plastic. */
+function grain(): THREE.Texture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#999";
+  g.fillRect(0, 0, 256, 256);
+  const random = randomFrom("grain");
+  for (let i = 0; i < 2600; i++) {
+    const shade = Math.floor(random() * 255);
+    const r = 1 + random() * random() * 14;
+    const x = random() * 256;
+    const y = random() * 256;
+    g.fillStyle = `rgba(${shade},${shade},${shade},0.16)`;
+    for (const dx of [-256, 0, 256]) for (const dy of [-256, 0, 256]) {
+      g.beginPath();
+      g.arc(x + dx, y + dy, r, 0, 7);
+      g.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 2);
+  return texture;
+}
+
+/** Three flat bands of light, for cartoon shading. */
+function toonBands(): THREE.Texture {
+  const bands = new THREE.DataTexture(new Uint8Array([110, 180, 255]), 3, 1, THREE.RedFormat);
+  bands.needsUpdate = true;
+  return bands;
 }
 
 function softDot(): THREE.Texture {
@@ -104,9 +191,27 @@ export class WorldScene {
   #stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   #marker: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   #dot = softDot();
+  #forming = new THREE.Group();
+  #ripples: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
+  #sparks: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   #shownSky: Sky | null = null;
 
-  constructor() {
+  #renderer: THREE.WebGLRenderer;
+  #style: Style | null = null;
+  #grain = grain();
+  #bands = toonBands();
+  #surroundings: THREE.WebGLRenderTarget | null = null;
+  /** Sketches on their way out while the finished thing fills in. */
+  #fading: { built: Built; since: number }[] = [];
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.#renderer = renderer;
+    renderer.shadowMap.enabled = true;
+    const cast = this.#sun.shadow;
+    cast.mapSize.set(2048, 2048);
+    cast.camera = new THREE.OrthographicCamera(-32, 32, 32, -32, 1, 220);
+    cast.bias = -0.0004;
+    cast.normalBias = 0.16;
     this.#sky = new THREE.Mesh(
       new THREE.SphereGeometry(900, 32, 24),
       new THREE.ShaderMaterial({
@@ -131,7 +236,7 @@ export class WorldScene {
           }`,
       }),
     );
-    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true }));
+    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, map: patchTile(), emissiveMap: gridTile() }));
     const random = randomFrom("stars");
     const positions = new Float32Array(1400 * 3);
     for (let i = 0; i < 1400; i++) {
@@ -151,22 +256,45 @@ export class WorldScene {
     );
     this.#marker.visible = false;
     this.#marker.renderOrder = 10;
+    for (let i = 0; i < 3; i++) {
+      const ripple = new THREE.Mesh(
+        new THREE.RingGeometry(0.94, 1, 56).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0xffd9b0, transparent: true, depthWrite: false, fog: false }),
+      );
+      this.#ripples.push(ripple);
+      this.#forming.add(ripple);
+    }
+    this.#sparks = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3)),
+      new THREE.PointsMaterial({ color: 0xffd9b0, map: this.#dot, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }),
+    );
+    this.#sparks.frustumCulled = false;
+    this.#forming.add(this.#sparks);
+    this.#forming.visible = false;
+    this.scene.add(this.#forming);
     this.#sky.renderOrder = -2;
     this.#stars.renderOrder = -1;
     this.scene.fog = this.#fog;
-    this.scene.add(this.#sky, this.#stars, this.#ground, this.#sun, this.#ambient, this.#marker);
+    this.scene.background = new THREE.Color(); // behind the sky, so a gap is never black
+    this.scene.add(this.#sky, this.#stars, this.#ground, this.#sun, this.#sun.target, this.#ambient, this.#marker);
+    this.#ground.receiveShadow = true;
   }
 
   /** Make the scene match the world. Untouched things keep their objects and their motion. */
   show(world: World, now: number) {
-    if (world.sky !== this.#shownSky) this.#showSky(world.sky);
+    const restyled = world.style !== this.#style;
+    if (restyled || world.sky !== this.#shownSky) this.#showSky(world.sky, world.style);
+    this.#style = world.style;
+    this.#gridTarget = !world.things.length ? 1 : world.style === "wireframe" ? 0.5 : world.style === "realistic" ? 0 : 0.15;
     const keep = new Set<string>();
     for (const thing of world.things) {
       keep.add(thing.id);
       const old = this.#things.get(thing.id);
-      if (old?.thing === thing) continue;
-      if (old) this.#discard(old);
-      this.#things.set(thing.id, this.#build(thing, old ? old.born : now));
+      if (old?.thing === thing && !restyled) continue;
+      const filling = old?.thing.draft && !thing.draft;
+      this.#things.set(thing.id, this.#build(thing, now, filling ? undefined : old?.partBorn));
+      if (old && filling) this.#fading.push({ built: old, since: now });
+      else if (old) this.#discard(old);
     }
     for (const [id, built] of this.#things) {
       if (keep.has(id)) continue;
@@ -175,7 +303,13 @@ export class WorldScene {
     }
   }
 
-  #showSky(sky: Sky) {
+  /** Bright in an empty world, then a faint guide once there is something to look at. */
+  #toSun = new THREE.Vector3(0, 1, 0);
+  #gridStrength = 1;
+  #gridTarget = 1;
+  #ticked = 0;
+
+  #showSky(sky: Sky, style: Style) {
     this.#shownSky = sky;
     const u = this.#sky.material.uniforms;
     (u.top!.value as THREE.Color).set(sky.top);
@@ -185,50 +319,113 @@ export class WorldScene {
     const sun = new THREE.Vector3(-0.45 * Math.cos(h), Math.sin(h), -0.89 * Math.cos(h)).normalize();
     (u.sun!.value as THREE.Vector3).copy(sun);
     this.#fog.color.set(sky.horizon);
+    (this.scene.background as THREE.Color).set(sky.horizon);
     this.#fog.density = 0.0015 + sky.fog * sky.fog * 0.06;
     this.#ground.material.color.set(sky.ground);
+    // The lines light themselves, so they show however dark the world gets.
+    this.#ground.material.emissive.set(sky.horizon).lerp(new THREE.Color("#bfe9ff"), 0.6);
     this.#sun.color.set(sky.light);
     this.#sun.intensity = 2.6 * sky.brightness * Math.min(1, Math.max(0.12, (sky.sunHeight + 8) / 20));
-    this.#sun.position.copy(sun).setY(Math.max(sun.y, 0.15)).multiplyScalar(100);
+    this.#toSun.copy(sun).setY(Math.max(sun.y, 0.15));
+    this.#sun.target.position.set(0, 0, 0);
+    this.#sun.position.copy(this.#toSun).multiplyScalar(100);
     this.#ambient.color.set(sky.top).lerp(new THREE.Color(sky.light), 0.5);
     this.#ambient.groundColor.set(sky.ground);
     this.#ambient.intensity = 1.7 * sky.brightness;
+    const realistic = style === "realistic";
+    this.#renderer.toneMappingExposure = 1.3;
+    this.#renderer.toneMapping = realistic ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    this.#sun.castShadow = realistic;
+    if (realistic) {
+      this.#ambient.intensity *= 0.8; // the rest comes from the sky all around
+      this.#sun.intensity *= 1.5;
+      this.#lightFromSky(sky);
+    } else this.scene.environment = null;
     this.#stars.material.opacity = sky.stars;
     this.#stars.visible = sky.stars > 0;
   }
 
-  #build(thing: Thing, born: number): Built {
+  /** Lets realistic surfaces pick up the colors of the sky and ground around them. */
+  #lightFromSky(sky: Sky) {
+    const around = new THREE.Scene();
+    const dome = new THREE.Mesh(this.#sky.geometry, this.#sky.material);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(800, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: sky.ground }));
+    floor.position.y = -20;
+    around.add(dome, floor);
+    const baker = new THREE.PMREMGenerator(this.#renderer);
+    const baked = baker.fromScene(around, 0.03, 1, 1000);
+    baker.dispose();
+    floor.geometry.dispose();
+    floor.material.dispose();
+    this.#surroundings?.dispose();
+    this.#surroundings = baked;
+    this.scene.environment = baked.texture;
+    this.scene.environmentIntensity = 1.3 * sky.brightness;
+  }
+
+  #material(part: Part, style: Style, draft: boolean): THREE.Material {
+    if (draft || style === "wireframe") {
+      return new THREE.MeshBasicMaterial({
+        color: draft ? 0x9fe4ff : new THREE.Color(part.color).lerp(new THREE.Color(0xffffff), 0.25),
+        wireframe: true,
+        transparent: true,
+        opacity: draft ? 0.75 : 0.9,
+        depthWrite: false,
+      });
+    }
+    const common = {
+      color: part.color,
+      emissive: part.color,
+      emissiveIntensity: part.glow * 1.1,
+      transparent: part.opacity < 1,
+      opacity: part.opacity,
+      depthWrite: part.opacity > 0.6,
+    };
+    if (style === "cartoon") return new THREE.MeshToonMaterial({ ...common, gradientMap: this.#bands });
+    return new THREE.MeshStandardMaterial({
+      ...common,
+      roughness: part.shape === "crystal" || part.opacity < 1 ? 0.12 : 0.95,
+      roughnessMap: this.#grain,
+      bumpMap: this.#grain,
+      bumpScale: 1.5,
+      flatShading: part.shape === "crystal",
+    });
+  }
+
+  #build(thing: Thing, now: number, births: number[] = []): Built {
+    const style = this.#style ?? "cartoon";
     const group = new THREE.Group();
     group.position.set(...thing.at);
     group.rotation.y = thing.turn * RAD;
     group.scale.setScalar(thing.scale);
     const copies = layOut(thing);
-    const built: Built = { thing, group, copies, meshes: [], offsets: [], halos: [], born, settled: false };
-    for (const part of thing.parts) {
-      const material = new THREE.MeshStandardMaterial({
-        color: part.color,
-        emissive: part.color,
-        emissiveIntensity: part.glow * 1.1,
-        roughness: 0.8,
-        flatShading: part.shape === "crystal",
-        transparent: part.opacity < 1,
-        opacity: part.opacity,
-        depthWrite: part.opacity > 0.6,
-      });
-      const mesh = new THREE.InstancedMesh(SHAPES[part.shape], material, copies.length);
-      mesh.userData.thingId = thing.id;
-      mesh.frustumCulled = false; // copies move, and stale bounds would make them vanish
-      group.add(mesh);
-      built.meshes.push(mesh);
+    const built: Built = { thing, group, copies, meshes: [], offsets: [], partOf: [], partBorn: [], halos: [], settled: false };
+    thing.parts.forEach((part, index) => {
+      built.partBorn.push(births[index] ?? now + (index - births.length) * (thing.draft ? 0.05 : 0.13));
+      const plain = !thing.draft && style !== "wireframe";
       const [rx, ry, rz] = part.rotate;
-      built.offsets.push(
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(...part.at),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(rx * RAD, ry * RAD, rz * RAD)),
-          new THREE.Vector3(...part.size),
-        ),
-      );
-      if (part.glow > 0.3) {
+      const draw = (material: THREE.Material, extra: number) => {
+        const mesh = new THREE.InstancedMesh(SHAPES[thing.draft ? "wireframe" : style][part.shape], material, copies.length);
+        mesh.userData.thingId = thing.id;
+        mesh.frustumCulled = false; // copies move, and stale bounds would make them vanish
+        mesh.castShadow = mesh.receiveShadow = plain && part.opacity > 0.6;
+        group.add(mesh);
+        built.meshes.push(mesh);
+        built.partOf.push(index);
+        built.offsets.push(
+          new THREE.Matrix4().compose(
+            new THREE.Vector3(...part.at),
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(rx * RAD, ry * RAD, rz * RAD)),
+            new THREE.Vector3(...part.size).addScalar(extra),
+          ),
+        );
+      };
+      draw(this.#material(part, style, thing.draft), 0);
+      if (plain && style === "cartoon" && part.opacity === 1 && part.glow < 0.7 && Math.min(...part.size) > OUTLINE * 2) {
+        const ink = new THREE.Color(part.color).multiplyScalar(0.16);
+        draw(new THREE.MeshBasicMaterial({ color: ink, side: THREE.BackSide }), (OUTLINE * 2) / thing.scale);
+      }
+      if (plain && part.glow > 0.3) {
         const shape = new THREE.BufferGeometry().setAttribute(
           "position",
           new THREE.BufferAttribute(new Float32Array(copies.length * 3), 3),
@@ -249,9 +446,9 @@ export class WorldScene {
         group.add(points);
         built.halos.push({ points, at: new THREE.Vector3(...part.at) });
       }
-    }
+    });
     this.scene.add(group);
-    this.#pose(built, performance.now() / 1000);
+    this.#pose(built, now);
     return built;
   }
 
@@ -275,15 +472,18 @@ export class WorldScene {
   #scale = new THREE.Vector3();
 
   #pose(b: Built, now: number) {
-    const age = Math.max(0, now - b.born);
+    let growing = false;
+    const grown = (index: number, copy: number) => {
+      const t = Math.min(1, Math.max(0, (now - b.partBorn[index]! - (copy / b.copies.length) * 0.8) / GROW_SECONDS));
+      if (t < 1) growing = true;
+      return Math.max(1 - (1 - t) ** 3 * Math.cos(t * 5), 0.0001); // springs slightly past full size, then rests
+    };
     b.copies.forEach((copy, i) => {
-      const t = Math.min(1, Math.max(0, (age - (i / b.copies.length) * 0.8) / GROW_SECONDS));
-      const grown = 1 - (1 - t) ** 3 * Math.cos(t * 5); // springs up slightly past full size, then rests
       let { x, z } = copy;
       let y = 0;
       let turn = copy.turn;
       let lean = 0;
-      let size = copy.scale * Math.max(grown, 0.0001);
+      let size = copy.scale;
       const p = now + copy.phase;
       switch (b.thing.motion) {
         case "spin": turn += now * 0.6; break;
@@ -301,7 +501,10 @@ export class WorldScene {
         this.#rotation.setFromEuler(this.#euler.set(lean, turn, lean * 0.6)),
         this.#scale.setScalar(size),
       );
-      b.meshes.forEach((mesh, j) => mesh.setMatrixAt(i, this.#matrix.multiplyMatrices(this.#copyMatrix, b.offsets[j]!)));
+      b.meshes.forEach((mesh, j) => {
+        this.#matrix.multiplyMatrices(this.#copyMatrix, b.offsets[j]!);
+        mesh.setMatrixAt(i, this.#matrix.scale(this.#scale.setScalar(grown(b.partOf[j]!, i))));
+      });
       for (const { points, at } of b.halos) {
         this.#position.copy(at).applyMatrix4(this.#copyMatrix);
         points.geometry.getAttribute("position").setXYZ(i, this.#position.x, this.#position.y, this.#position.z);
@@ -309,15 +512,62 @@ export class WorldScene {
     });
     for (const mesh of b.meshes) mesh.instanceMatrix.needsUpdate = true;
     for (const { points } of b.halos) points.geometry.getAttribute("position").needsUpdate = true;
-    b.settled = b.thing.motion === "none" && age > GROW_SECONDS + 0.8;
+    b.settled = b.thing.motion === "none" && !growing;
   }
 
   /** Call once per frame. Time is in seconds, on the performance.now() clock. */
   tick(now: number, eye: THREE.Vector3) {
     for (const built of this.#things.values()) if (!built.settled) this.#pose(built, now);
+    this.#fading = this.#fading.filter(({ built, since }) => {
+      const left = 1 - (now - since) / FADE_SECONDS;
+      if (left <= 0) {
+        this.#discard(built);
+        return false;
+      }
+      this.#pose(built, now);
+      for (const mesh of built.meshes) (mesh.material as THREE.Material).opacity = left * 0.75;
+      return true;
+    });
+    if (this.#sun.castShadow) {
+      // Shadows are drawn around the person, moving in whole steps so their edges do not shimmer.
+      this.#sun.target.position.set(Math.round(eye.x / 4) * 4, 0, Math.round(eye.z / 4) * 4);
+      this.#sun.position.copy(this.#toSun).multiplyScalar(100).add(this.#sun.target.position);
+    }
+    const step = Math.min(1, Math.max(0, now - this.#ticked) * 2);
+    this.#ticked = now;
+    this.#gridStrength += (this.#gridTarget - this.#gridStrength) * step;
+    this.#ground.material.emissiveIntensity = this.#gridStrength;
+    this.#ground.position.set(Math.round(eye.x / PATCH_TILE) * PATCH_TILE, 0, Math.round(eye.z / PATCH_TILE) * PATCH_TILE);
     this.#sky.position.set(eye.x, 0, eye.z);
     this.#stars.position.set(eye.x, 0, eye.z);
+    if (this.#forming.visible) this.#tickForming(now);
     if (this.#marker.visible) this.#marker.scale.setScalar(1 + 0.12 * Math.sin(now * 4));
+  }
+
+  /** Light gathers where Claude is about to build. Pass null when it is done. */
+  form(at: Vec3 | null, eye: THREE.Vector3) {
+    this.#forming.visible = at !== null;
+    if (!at) return;
+    this.#forming.position.set(at[0], at[1] + 0.05, at[2]);
+    // Far spots get a bigger effect, so it looks about the same size from where the person stands.
+    this.#forming.scale.setScalar(THREE.MathUtils.clamp(this.#forming.position.distanceTo(eye) / 9, 0.4, 8));
+    this.#sparks.material.size = 0.22 * this.#forming.scale.x;
+  }
+
+  #tickForming(now: number) {
+    this.#ripples.forEach((ripple, i) => {
+      const t = (now * 0.45 + i / 3) % 1;
+      ripple.scale.setScalar(1.6 * (1 - t) + 0.05); // rings close in on the spot
+      ripple.material.opacity = Math.sin(t * Math.PI) * 0.8;
+    });
+    const at = this.#sparks.geometry.getAttribute("position");
+    for (let i = 0; i < SPARKS; i++) {
+      const t = (now * 0.35 + i / SPARKS) % 1;
+      const angle = i * 2.4 + now * 1.6;
+      const r = 1.1 * (1 - t) ** 1.5;
+      at.setXYZ(i, Math.cos(angle) * r, t * 2.2, Math.sin(angle) * r);
+    }
+    at.needsUpdate = true;
   }
 
   #raycaster = new THREE.Raycaster();

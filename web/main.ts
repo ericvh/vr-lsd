@@ -1,9 +1,11 @@
 import * as THREE from "three";
-import { applyOp, emptyWorld, WorldSchema, type Vec3, type World } from "../shared/world.ts";
+import { applyOp, emptyWorld, finishDrafts, StyleSchema, WorldSchema, type Vec3, type World } from "../shared/world.ts";
 import { previewBuilder, serverBuilder, type Builder } from "./claude.ts";
 import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
 import { Panel } from "./panel.ts";
+import { keyboard, Mover } from "./move.ts";
+import { addUsage, describeUsage, dollars, type Usage } from "../shared/usage.ts";
 
 const PREVIEW = import.meta.env.MODE === "artifact";
 const HELP_VR = "Look at a spot. Pinch or pull the trigger, and hold while you say what should be there.";
@@ -38,19 +40,26 @@ addEventListener("unhandledrejection", (e) => log(`error: ${e.reason}`));
 // ---- The world and its view
 
 let world: World = emptyWorld();
-const view = new WorldScene();
-const panel = new Panel();
-view.scene.add(panel.mesh);
 const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>("view"), antialias: true });
 renderer.xr.enabled = true;
+const view = new WorldScene(renderer);
+const panel = new Panel();
+view.scene.add(panel.mesh);
 renderer.xr.setReferenceSpaceType("local-floor");
+renderer.debug.onShaderError = (gl, program, vertex, fragment) =>
+  log(`drawing problem: ${[gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].filter(Boolean).join(" ").slice(0, 600)}`);
+renderer.domElement.addEventListener("webglcontextlost", () => log("drawing problem: the graphics context was lost"));
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 2000);
 camera.position.set(0, 1.6, 0);
 camera.rotation.order = "YXZ";
+const mover = new Mover(keyboard());
+mover.rig.add(camera);
+view.scene.add(mover.rig);
 
 const seconds = () => performance.now() / 1000;
 function show(next: World) {
   world = next;
+  $<HTMLSelectElement>("look").value = world.style;
   view.show(world, seconds());
 }
 show(world);
@@ -65,6 +74,13 @@ function resize() {
 addEventListener("resize", resize);
 resize();
 
+$("look").onchange = () => {
+  const style = StyleSchema.parse($<HTMLSelectElement>("look").value);
+  log(`look: ${style}`);
+  show({ ...world, style });
+  $("look").blur(); // so the arrow keys walk again instead of changing the look
+};
+
 const eye = new THREE.Vector3();
 const forward = new THREE.Vector3();
 function readHead() {
@@ -72,16 +88,98 @@ function readHead() {
   head.getWorldPosition(eye);
   head.getWorldDirection(forward);
 }
+/** Notes whether anything is really reaching the screen, which is hard to tell from a description. */
+function checkPicture() {
+  const gl = renderer.getContext();
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const { width, height } = renderer.domElement;
+  const dot = new Uint8Array(4);
+  const seen = [0.2, 0.8].map((up) => {
+    gl.readPixels(Math.floor(width / 2), Math.floor(height * up), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+    return [...dot.slice(0, 3)].join(",");
+  });
+  log(`picture ${width}x${height}, ground ${seen[0]}, sky ${seen[1]}, ${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown graphics"}`);
+}
+let frames = 0;
+let lastFrame = seconds();
 renderer.setAnimationLoop(() => {
+  const now = seconds();
+  readHead();
+  const turn = mover.step(now - lastFrame, forward);
+  if (!renderer.xr.isPresenting) camera.rotation.y += turn;
+  mover.rig.updateMatrixWorld();
+  lastFrame = now;
   readHead();
   view.tick(seconds(), eye);
-  if (renderer.xr.isPresenting) panel.follow(eye, forward);
+  if (renderer.xr.isPresenting) {
+    panel.follow(eye, forward);
+    panel.tick(seconds());
+  }
   renderer.render(view.scene, camera);
+  frames++;
+  if (frames === 30 && !renderer.xr.isPresenting) checkPicture();
 });
 
 function tell(text: string) {
   statusLine.textContent = text;
   panel.say(text);
+}
+
+/** While Claude works: what it is doing, a moving bar, and the time so far. */
+function showWorking(at: Vec3) {
+  const started = performance.now();
+  let doing = "";
+  const update = () => {
+    const time = `${Math.floor((performance.now() - started) / 1000)}s`;
+    $("elapsed").textContent = time;
+    if (talking) return; // the caption is showing what they are saying now
+    if (statusLine.textContent !== doing) statusLine.textContent = doing;
+    panel.say(`${doing} ${time}`);
+  };
+  const busy = (on: boolean) => {
+    $("bar").hidden = !on;
+    panel.working = on;
+  };
+  busy(true);
+  view.form(at, eye);
+  const timer = setInterval(update, 250);
+  return {
+    say(text: string) {
+      doing = text;
+      update();
+    },
+    stop() {
+      clearInterval(timer);
+      $("elapsed").textContent = "";
+      busy(false);
+      view.form(null, eye);
+    },
+  };
+}
+
+// ---- What each request used
+
+const spent: { said: string; usage: Usage }[] = [];
+function account(said: string, usage: Usage) {
+  spent.push({ said, usage });
+  log(`used: ${usage.read} read (${usage.cached} from cache), ${usage.wrote} written${usage.cost === null ? "" : `, about ${dollars(usage.cost)}`}${usage.estimated ? ", estimated" : ""}`);
+  const total = addUsage(spent.map((s) => s.usage));
+  $("spent").textContent = `Last: ${describeUsage(usage)}. Total: ${describeUsage(total)}`;
+  const row = (kind: "td" | "th", ...cells: string[]) => {
+    const tr = document.createElement("tr");
+    for (const text of cells) tr.append(Object.assign(document.createElement(kind), { textContent: text }));
+    return tr;
+  };
+  const cells = (u: Usage) => [u.read.toLocaleString("en-US"), u.wrote.toLocaleString("en-US"), ...(u.estimated ? [] : [u.cost === null ? "unknown" : dollars(u.cost)])];
+  $("requests").replaceChildren(
+    row("th", "Request", "Read", "Written", ...(total.estimated ? [] : ["Cost"])),
+    ...spent.map((s) => row("td", s.said, ...cells(s.usage))).reverse(),
+    row("th", "Total", ...cells(total)),
+  );
+  $("fine-print").textContent = total.estimated
+    ? "These are estimates from the length of the text. claude.ai does not tell this page the real counts, and Claude's thinking is left out. It counts toward your Claude plan's limits."
+    : "Token counts come from Claude. Costs use list prices, so your bill may differ slightly. Read includes the whole world, so it grows as you build.";
+  $("usage").hidden = false;
 }
 
 // ---- Asking Claude
@@ -105,6 +203,7 @@ else {
   builder = serverBuilder(passcode);
 }
 
+const STAGE: Record<string, string> = { sketch: "Sketching", detail: "Adding detail" };
 const earlier: string[] = [];
 let line: Promise<void> = Promise.resolve();
 
@@ -115,6 +214,14 @@ function ask(said: string) {
   readHead();
   const flat = forward.clone().setY(0);
   if (flat.lengthSq() < 1e-6) flat.set(0, 0, -1);
+  // "There" stops meaning the marked spot once they have walked past it or far away.
+  if (pointing) {
+    const toSpot = new THREE.Vector3(...pointing.at).sub(eye).setY(0);
+    if (toSpot.length() > 160 || (toSpot.length() > 2 && toSpot.dot(flat) < 0)) {
+      pointing = null;
+      view.mark(null);
+    }
+  }
   const where = { standing: [eye.x, 0, eye.z] as Vec3, facing: flat.normalize().toArray() as Vec3, spot: pointing };
   line = line.then(() => run(text, where));
 }
@@ -126,8 +233,13 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
   let changes = 0;
   let answer = "";
   let problem = "";
+  let usage: Usage | null = null;
   log(`asked: "${said}"`);
-  tell(`Making: ${said}`);
+  const ahead = where.standing.map((v, i) => v + where.facing[i]! * 7) as Vec3;
+  const working = showWorking(where.spot?.at ?? ahead);
+  const heard = `“${said.length > 70 ? `${said.slice(0, 70)}…` : said}”`;
+  working.say(`${heard} Claude is thinking…`);
+  let outcome: string;
   try {
     const cutShort = await builder.speak(
       {
@@ -141,6 +253,7 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
       },
       (event) => {
         if (event.type === "say") answer = event.text;
+        else if (event.type === "usage") account(said, (usage = event.usage));
         else if (event.type === "skipped") log(`skipped: ${event.reason}`);
         else {
           const result = applyOp(world, event.op);
@@ -152,21 +265,28 @@ async function run(said: string, where: { standing: Vec3; facing: Vec3; spot: ty
           if (changes++ === 0) {
             log(`first change after ${since()}`);
             $("ideas").hidden = true;
+            view.form(null, eye);
           }
+          working.say(`${heard} ${STAGE[event.op.op] ?? "Building"}…`);
           show(result.world);
         }
       },
     );
+    show(finishDrafts(world));
     log(`finished after ${since()}, ${changes} changes`);
     if (changes) earlier.push(said);
-    if (cutShort) tell("That was a lot, so I stopped partway.");
-    else tell((changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way."));
+    if (cutShort) outcome = "That was a lot, so I stopped partway.";
+    else outcome = (changes === 0 && problem) || answer || (changes ? "Done." : "I couldn't make that. Try saying it another way.");
   } catch (error) {
-    show(before);
+    show({ ...before, style: world.style });
     const message = error instanceof Error ? error.message : "Something went wrong.";
     log(`failed after ${since()}: ${message}`);
-    tell(`${message} Nothing was changed.`);
+    outcome = `${message} Nothing was changed.`;
   }
+  working.stop();
+  if (talking) return;
+  tell(outcome);
+  if (usage) panel.say(`${outcome} (${describeUsage(usage)})`); // in VR the page is out of sight
 }
 
 // ---- Talking
@@ -198,6 +318,7 @@ function beginTalking() {
 async function endTalking() {
   if (!voice || !talking) return;
   talkButton.setAttribute("aria-pressed", "false");
+  if (!statusLine.textContent || statusLine.textContent === "Listening…") tell("Got it…");
   const text = await voice.end();
   talking = false;
   if (text) ask(text);
@@ -226,6 +347,15 @@ $("ask").addEventListener("submit", (e) => {
   e.preventDefault();
   ask(saidInput.value);
   saidInput.value = "";
+  saidInput.blur(); // back to walking
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") saidInput.blur();
+  const free = !(e.target instanceof HTMLElement) || e.target === document.body;
+  if (e.key === "Enter" && free) {
+    e.preventDefault();
+    saidInput.focus();
+  }
 });
 for (const idea of IDEAS) {
   const b = document.createElement("button");
@@ -256,7 +386,7 @@ canvas.addEventListener("pointerup", (e) => {
     const caster = new THREE.Raycaster();
     caster.setFromCamera(spot, camera);
     pointAlong(caster.ray);
-    if (matchMedia("(hover: hover)").matches) saidInput.focus();
+    saidInput.blur();
   }
   drag = null;
 });
@@ -282,7 +412,7 @@ async function enterVR() {
     const space = renderer.xr.getReferenceSpace();
     const pose = space && e.frame.getPose(e.inputSource.targetRaySpace, space);
     if (pose) {
-      const m = new THREE.Matrix4().fromArray(pose.transform.matrix);
+      const m = new THREE.Matrix4().fromArray(pose.transform.matrix).premultiply(mover.rig.matrixWorld);
       pointAlong(new THREE.Ray(new THREE.Vector3().setFromMatrixPosition(m), new THREE.Vector3(0, 0, -1).transformDirection(m)));
     } else log("no pointing direction for that select");
     if (voice) beginTalking();
@@ -306,6 +436,8 @@ async function enterVR() {
   enterButton.disabled = true;
   await renderer.xr.setSession(session);
   log(`entered VR, blend ${session.environmentBlendMode}`);
+  const entered = frames;
+  setTimeout(() => log(`VR drew ${frames - entered} frames in 3s, ${renderer.info.render.calls} parts, ${renderer.xr.getCamera().cameras.length} views`), 3000);
   panel.visible = true;
   tell(HELP_VR);
 }
