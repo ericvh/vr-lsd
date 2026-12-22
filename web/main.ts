@@ -44,6 +44,9 @@ view.scene.add(panel.mesh);
 const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>("view"), antialias: true });
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType("local-floor");
+renderer.debug.onShaderError = (gl, program, vertex, fragment) =>
+  log(`drawing problem: ${[gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].filter(Boolean).join(" ").slice(0, 600)}`);
+renderer.domElement.addEventListener("webglcontextlost", () => log("drawing problem: the graphics context was lost"));
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 2000);
 camera.position.set(0, 1.6, 0);
 camera.rotation.order = "YXZ";
@@ -72,11 +75,26 @@ function readHead() {
   head.getWorldPosition(eye);
   head.getWorldDirection(forward);
 }
+/** Notes whether anything is really reaching the screen, which is hard to tell from a description. */
+function checkPicture() {
+  const gl = renderer.getContext();
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const { width, height } = renderer.domElement;
+  const dot = new Uint8Array(4);
+  const seen = [0.2, 0.8].map((up) => {
+    gl.readPixels(Math.floor(width / 2), Math.floor(height * up), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, dot);
+    return [...dot.slice(0, 3)].join(",");
+  });
+  log(`picture ${width}x${height}, ground ${seen[0]}, sky ${seen[1]}, ${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown graphics"}`);
+}
+let frames = 0;
 renderer.setAnimationLoop(() => {
   readHead();
   view.tick(seconds(), eye);
   if (renderer.xr.isPresenting) panel.follow(eye, forward);
   renderer.render(view.scene, camera);
+  frames++;
+  if (frames === 30 && !renderer.xr.isPresenting) checkPicture();
 });
 
 function tell(text: string) {
@@ -306,6 +324,8 @@ async function enterVR() {
   enterButton.disabled = true;
   await renderer.xr.setSession(session);
   log(`entered VR, blend ${session.environmentBlendMode}`);
+  const entered = frames;
+  setTimeout(() => log(`VR drew ${frames - entered} frames in 3s, ${renderer.info.render.calls} parts, ${renderer.xr.getCamera().cameras.length} views`), 3000);
   panel.visible = true;
   tell(HELP_VR);
 }

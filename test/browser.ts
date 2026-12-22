@@ -48,6 +48,8 @@ async function onScreen() {
   const { claude, url } = await host();
   const page = await open();
   await page.goto(url);
+  await page.waitForFunction(() => document.getElementById("log")!.textContent!.includes("picture "));
+  assert.doesNotMatch((await page.textContent("#log"))!, /(ground|sky) 0,0,0/);
   await shoot(page, "1-empty");
   await page.mouse.click(520, 340);
   await page.fill("#said", "put a glowing forest over there");
@@ -95,6 +97,7 @@ async function inHeadset() {
   await vr.goto(url);
   await vr.click("#enter");
   await status(vr, "Look at a spot");
+  await shoot(vr, "5-headset-empty");
   const before = claude.requests.length;
   await vr.evaluate(() => {
     const w = window as any;

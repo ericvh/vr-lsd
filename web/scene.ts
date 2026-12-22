@@ -4,6 +4,7 @@ import type { Part, Sky, Thing, Vec3, World } from "../shared/world.ts";
 
 const RAD = Math.PI / 180;
 const GROW_SECONDS = 0.9;
+const GRID_TILE = 10; // meters
 
 // Every shape fits a 1 m cube, so "size" is simply its scale.
 const SHAPES: Record<Part["shape"], THREE.BufferGeometry> = {
@@ -71,13 +72,40 @@ function groundShape(): THREE.BufferGeometry {
   const at = shape.getAttribute("position");
   const random = randomFrom("ground");
   const shades = new Float32Array(at.count * 3);
+  const uv = shape.getAttribute("uv");
   for (let i = 0; i < at.count; i++) {
     const r = Math.hypot(at.getX(i), at.getY(i));
     const stretch = (800 * r ** 4 + 12 * r) / Math.max(r, 1e-6);
     at.setXY(i, at.getX(i) * stretch, at.getY(i) * stretch);
+    uv.setXY(i, at.getX(i) / GRID_TILE, at.getY(i) / GRID_TILE);
     shades.fill(0.86 + random() * 0.28, i * 3, i * 3 + 3);
   }
   return shape.setAttribute("color", new THREE.BufferAttribute(shades, 3)).rotateX(-Math.PI / 2);
+}
+
+/** One 10 m tile of grid: a line every meter and a stronger one every 5. A texture stays smooth in the distance. */
+function gridTile(): THREE.Texture {
+  const size = 1024;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, size, size);
+  for (const strong of [false, true]) {
+    g.fillStyle = strong ? "#fff" : "#777";
+    const width = strong ? 6 : 3;
+    for (let m = 0; m <= GRID_TILE; m++) {
+      if ((m % 5 === 0) !== strong) continue;
+      const at = (m / GRID_TILE) * size - width / 2;
+      g.fillRect(at, 0, width, size);
+      g.fillRect(0, at, size, width);
+    }
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
 }
 
 function softDot(): THREE.Texture {
@@ -131,7 +159,7 @@ export class WorldScene {
           }`,
       }),
     );
-    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true }));
+    this.#ground = new THREE.Mesh(groundShape(), new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, emissiveMap: gridTile() }));
     const random = randomFrom("stars");
     const positions = new Float32Array(1400 * 3);
     for (let i = 0; i < 1400; i++) {
@@ -154,12 +182,14 @@ export class WorldScene {
     this.#sky.renderOrder = -2;
     this.#stars.renderOrder = -1;
     this.scene.fog = this.#fog;
+    this.scene.background = new THREE.Color(); // behind the sky, so a gap is never black
     this.scene.add(this.#sky, this.#stars, this.#ground, this.#sun, this.#ambient, this.#marker);
   }
 
   /** Make the scene match the world. Untouched things keep their objects and their motion. */
   show(world: World, now: number) {
     if (world.sky !== this.#shownSky) this.#showSky(world.sky);
+    this.#gridTarget = world.things.length ? 0.15 : 1;
     const keep = new Set<string>();
     for (const thing of world.things) {
       keep.add(thing.id);
@@ -175,6 +205,10 @@ export class WorldScene {
     }
   }
 
+  /** Bright in an empty world, then a faint guide once there is something to look at. */
+  #gridStrength = 1;
+  #gridTarget = 1;
+
   #showSky(sky: Sky) {
     this.#shownSky = sky;
     const u = this.#sky.material.uniforms;
@@ -185,8 +219,11 @@ export class WorldScene {
     const sun = new THREE.Vector3(-0.45 * Math.cos(h), Math.sin(h), -0.89 * Math.cos(h)).normalize();
     (u.sun!.value as THREE.Vector3).copy(sun);
     this.#fog.color.set(sky.horizon);
+    (this.scene.background as THREE.Color).set(sky.horizon);
     this.#fog.density = 0.0015 + sky.fog * sky.fog * 0.06;
     this.#ground.material.color.set(sky.ground);
+    // The lines light themselves, so they show however dark the world gets.
+    this.#ground.material.emissive.set(sky.horizon).lerp(new THREE.Color("#bfe9ff"), 0.6);
     this.#sun.color.set(sky.light);
     this.#sun.intensity = 2.6 * sky.brightness * Math.min(1, Math.max(0.12, (sky.sunHeight + 8) / 20));
     this.#sun.position.copy(sun).setY(Math.max(sun.y, 0.15)).multiplyScalar(100);
@@ -315,6 +352,8 @@ export class WorldScene {
   /** Call once per frame. Time is in seconds, on the performance.now() clock. */
   tick(now: number, eye: THREE.Vector3) {
     for (const built of this.#things.values()) if (!built.settled) this.#pose(built, now);
+    this.#gridStrength += (this.#gridTarget - this.#gridStrength) * 0.03;
+    this.#ground.material.emissiveIntensity = this.#gridStrength;
     this.#sky.position.set(eye.x, 0, eye.z);
     this.#stars.position.set(eye.x, 0, eye.z);
     if (this.#marker.visible) this.#marker.scale.setScalar(1 + 0.12 * Math.sin(now * 4));
