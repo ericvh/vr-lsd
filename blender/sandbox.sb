@@ -1,0 +1,28 @@
+; What Blender may do on a Mac. server/sandbox.ts applies it with sandbox-exec.
+; Later rules win over earlier ones. `npm run blender:check` tries to break each of them.
+(version 1)
+(allow default)
+
+; No network at all, and that includes programs on this Mac.
+(deny network*)
+
+; It writes only to the folder made for this one model, which is deleted afterwards.
+(deny file-write*)
+(allow file-write* (subpath (param "WORK")) (literal "/dev/null"))
+
+; It reads the system and Blender itself, but nobody's files.
+(deny file-read*
+  (subpath "/Users")
+  (subpath "/System/Volumes/Data/Users")
+  (subpath "/Volumes")
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders"))
+; Finding a path needs the names of the folders above it. This does not list or open anything.
+(allow file-read-metadata)
+(allow file-read* (subpath (param "WORK")) (subpath (param "BLENDER")) (subpath (param "SCRIPTS")))
+
+; It starts no other program, and asks no other app to do something for it.
+(deny process-exec*)
+(allow process-exec* (subpath (param "BLENDER")))
+(deny lsopen)
+(deny appleevent-send)

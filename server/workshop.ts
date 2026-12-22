@@ -1,13 +1,10 @@
 // Runs Blender, one model at a time, to make the detailed models in shared/models.ts.
-import { execFile } from "node:child_process";
-import { access, constants, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, constants, readdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { modelKey, type Model } from "../shared/models.ts";
+import { readFinished, runBlender, SANDBOX } from "./sandbox.ts";
 
-const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "blender", "build.py");
-const TIME_LIMIT = 90_000;
+const MAX_BYTES = 8_000_000; // the app refuses anything larger
 const MAX_WAITING = 8;
 const MAX_KEPT = 40; // finished models, about 1 MB each
 
@@ -40,7 +37,7 @@ async function onWindows(): Promise<string[]> {
     .map((version) => path.join(folder, version, "blender.exe"));
 }
 
-export function openWorkshop(blender: string): Workshop {
+export function openWorkshop(blender: string, sandbox = SANDBOX): Workshop {
   const kept = new Map<string, Buffer>();
   let line: Promise<unknown> = Promise.resolve();
   let waiting = 0;
@@ -52,7 +49,7 @@ export function openWorkshop(blender: string): Workshop {
       const mine = line.then(async () => {
         signal.throwIfAborted();
         const key = modelKey(model);
-        const file = kept.get(key) ?? (await build(blender, key, signal));
+        const file = kept.get(key) ?? (await build(blender, key, signal, sandbox));
         kept.delete(key); // put back at the end, so the least used goes first
         kept.set(key, file);
         if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);
@@ -64,22 +61,5 @@ export function openWorkshop(blender: string): Workshop {
   };
 }
 
-async function build(blender: string, settings: string, signal: AbortSignal): Promise<Buffer> {
-  const folder = await mkdtemp(path.join(tmpdir(), "vr-lsd-model-"));
-  const out = path.join(folder, "model.glb");
-  try {
-    await new Promise<void>((ok, no) => {
-      // Blender gets none of this server's keys, and no shell reads the settings.
-      const { PATH, HOME, TMPDIR, SystemRoot, USERPROFILE, APPDATA, TEMP } = process.env;
-      execFile(
-        blender,
-        ["--background", "--factory-startup", "--offline-mode", "--python", SCRIPT, "--", settings, out],
-        { env: { PATH, HOME, TMPDIR, SystemRoot, USERPROFILE, APPDATA, TEMP }, timeout: TIME_LIMIT, killSignal: "SIGKILL", maxBuffer: 10_000_000, signal },
-        (error, _out, complaints) => (error ? no(new Error(`${error.message.split("\n")[0]}\n${complaints.slice(-1500)}`)) : ok()),
-      );
-    });
-    return await readFile(out);
-  } finally {
-    await rm(folder, { recursive: true, force: true });
-  }
-}
+const build = (blender: string, settings: string, signal: AbortSignal, sandbox: string | null) =>
+  runBlender(blender, "build.py", (work) => [settings, path.join(work, "model.glb")], (work) => readFinished(path.join(work, "model.glb"), MAX_BYTES), { signal, sandbox });

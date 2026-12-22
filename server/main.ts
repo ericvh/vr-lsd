@@ -5,6 +5,8 @@ import { askChat } from "../shared/ask.ts";
 import { askClaude } from "../shared/ask-claude.ts";
 import { createApp, type Options } from "./app.ts";
 import { homeName, isNear, keptCertificate, keptPasscode } from "./home.ts";
+import { answers, guarded, install, LOG, uninstall } from "./login.ts";
+import { SANDBOX } from "./sandbox.ts";
 import { findBlender, openWorkshop } from "./workshop.ts";
 
 const port = Number(process.env.PORT) || 8787;
@@ -15,9 +17,22 @@ const home = process.argv.includes("--home");
 const plain = process.argv.includes("--plain");
 /** Only make models, with no AI, for a page that is hosted somewhere else. */
 const onlyBlender = process.argv.includes("--blender");
+/** Start by itself at every login on a Mac, or stop doing so. */
+const atLogin = process.argv.includes("--at-login");
+const notAtLogin = process.argv.includes("--not-at-login");
 if (home && tunnel) {
   console.error("Choose --home or --tunnel, not both.");
   process.exit(1);
+}
+
+if ((atLogin || notAtLogin) && (process.platform !== "darwin" || !onlyBlender || !home)) {
+  console.error("Starting at login is only for the Blender server on a Mac: npm run blender -- --at-login");
+  process.exit(1);
+}
+if (notAtLogin) {
+  await uninstall();
+  console.log("The Blender server is stopped and no longer starts at login.");
+  process.exit(0);
 }
 
 const { WORLD_MODEL: model, WORLD_EFFORT: effort, WORLD_API_URL: url, WORLD_API_KEY: key = "" } = process.env;
@@ -32,17 +47,46 @@ const ask = onlyBlender
     : askClaude(new Anthropic(), { model: model || undefined, effort, whose: "The server's" });
 
 const blender = await findBlender();
-if (blender) console.log(`Blender: ${blender}`);
+if (blender) console.log(`Blender: ${blender}${SANDBOX ? ", in a sandbox with no network and no access to your files" : ""}`);
 else if (onlyBlender) {
   console.error("Blender was not found. On a Mac: brew install --cask blender. If it is somewhere unusual, set BLENDER to its full path.");
   process.exit(1);
 }
 
 // People save the address and key of a Blender server, so those have to stay the same.
-const passcode = process.env.PASSCODE || (onlyBlender || home ? await keptPasscode() : randomBytes(9).toString("base64url"));
+const passcode = (!atLogin && process.env.PASSCODE) || (onlyBlender || home ? await keptPasscode() : randomBytes(9).toString("base64url"));
 const name = home ? await homeName() : "localhost";
 const certificate = home && !plain ? await keptCertificate(name) : null;
 const options: Options = { secure: certificate ?? undefined, admit: home ? isNear : undefined };
+
+const describe = () => {
+  const address = `${certificate ? "https" : "http"}://${name}:${port}/`;
+  if (onlyBlender) {
+    console.log(`\nIn the app, press Blender and enter:\n  Address  ${address}\n  Key      ${passcode}\nOr paste this link as the address: ${address}#${passcode}\n`);
+  } else console.log(`${home ? "On your network" : "On this computer"}: ${address}#${passcode}`);
+  if (home) console.log(`Only devices on the same network can connect. The address and key stay the same each time.${atLogin ? "" : " Press Ctrl+C to stop."}`);
+  if (certificate) {
+    console.log(`${certificate.isNew ? "This certificate is new, so each headset has to trust it once" : "Each headset has to trust this certificate once"}: ${certificate.file}`);
+    if (process.platform === "darwin") console.log(`To see it in Finder, for AirDrop: open -R "${certificate.file}"`);
+    console.log("How to trust it: https://github.com/ericvh/vr-lsd#trust-the-computer-once");
+  }
+};
+
+if (atLogin) {
+  if (process.env.PASSCODE) console.log("PASSCODE is not saved for the login start. It uses the key below.");
+  if (guarded()) console.log("This project is in a folder that macOS guards. If the server does not start, move it, for example to your home folder.");
+  await install(["--blender", "--home", ...(plain ? ["--plain"] : [])]).catch((error: Error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+  if (!(await answers(port))) {
+    console.error(`It was set up but does not answer yet. Look in ${LOG} for the reason.`);
+    process.exit(1);
+  }
+  describe();
+  console.log(`It is running now and starts again at each login. What it prints goes to ${LOG}\nTo stop that: npm run blender -- --not-at-login`);
+  process.exit(0);
+}
 
 const app = createApp(ask, passcode, blender ? openWorkshop(blender) : null, options);
 app.on("error", (error: NodeJS.ErrnoException) => {
@@ -50,16 +94,7 @@ app.on("error", (error: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 const ready = () => {
-  const address = `${certificate ? "https" : "http"}://${name}:${port}/`;
-  if (onlyBlender) {
-    console.log(`\nIn the app, press Blender and enter:\n  Address  ${address}\n  Key      ${passcode}\nOr paste this link as the address: ${address}#${passcode}\n`);
-  } else console.log(`${home ? "On your network" : "On this computer"}: ${address}#${passcode}`);
-  if (home) console.log("Only devices on the same network can connect. The address and key stay the same each time. Press Ctrl+C to stop.");
-  if (certificate) {
-    console.log(`${certificate.isNew ? "This certificate is new, so each headset has to trust it once" : "Each headset has to trust this certificate once"}: ${certificate.file}`);
-    if (process.platform === "darwin") console.log(`To see it in Finder, for AirDrop: open -R "${certificate.file}"`);
-    console.log("How to trust it: https://github.com/ericvh/vr-lsd#trust-the-computer-once");
-  }
+  describe();
   if (tunnel) openTunnel();
 };
 // Without a host it listens on every network, which is what lets other devices in.

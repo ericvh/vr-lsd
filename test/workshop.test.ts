@@ -19,7 +19,7 @@ async function setUp(t: test.TestContext) {
 for last; do before="$now"; now="$last"; done
 echo "key=\${ANTHROPIC_API_KEY-none} $before" >> "${calls}"
 case "$before" in *'"seed":13'*) echo "broken" >&2; exit 1;; esac
-printf '%s' "$before" > "$now"
+printf 'glTF%s' "$before" > "$now"
 `);
   await chmod(blender, 0o755);
   const app = createApp(null, "secret", openWorkshop(blender));
@@ -36,8 +36,9 @@ test("Blender gets checked settings, no keys, and makes each model once", async 
   t.after(() => delete process.env.ANTHROPIC_API_KEY);
   const asked = JSON.stringify({ make: "rock", width: 9999, color: "#112233", extra: "$(touch /tmp/oops)" });
   const [first, second] = await Promise.all([make(asked), make(asked)]);
-  const settings = await first.text();
-  assert.equal(await second.text(), settings);
+  const file = await first.text();
+  assert.equal(await second.text(), file);
+  const settings = file.replace("glTF", "");
   assert.equal(first.headers.get("access-control-allow-origin"), "*");
   assert.deepEqual(JSON.parse(settings), ModelSchema.parse({ make: "rock", width: 60, color: "#112233" }));
   assert.deepEqual(await calls(), [`key=none ${settings}`]);

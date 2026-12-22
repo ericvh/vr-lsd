@@ -62,6 +62,18 @@ Trusting a root certificate is a real decision: whoever holds a root's private k
 
 Browsers based on Chrome 142 or later can do without the certificate: start with `npm run blender -- --plain`, enter the http address it prints, and allow access to the local network when the browser asks. The key and models then cross your network unencrypted.
 
+### On a Mac: the sandbox, and starting by itself
+
+On a Mac, Blender runs inside the system's own sandbox. It has no network, can't read anything under `/Users` or on other drives except this project's `blender` folder, and can write only to a temporary folder that is deleted after each model. The server stays outside, because it needs the network and your key. The rules are in `blender/sandbox.sb`. They are good against accidents, not against a determined attack, and Apple marks the command behind them (`sandbox-exec`) as deprecated. If it ever stops working, no models are made, rather than being made without it.
+
+```sh
+npm run blender:check              # tries to break each rule, then makes one of each model
+npm run blender -- --at-login      # start now and at every login
+npm run blender -- --not-at-login  # stop, and don't start again
+```
+
+Keep the project out of Desktop, Documents and Downloads, because macOS guards those from programs that start by themselves. The Mac has to be awake and logged in. After an update to the project, run `--at-login` again. On Windows and Linux there is no sandbox and no login start.
+
 ### On a server you host
 
 If you have a computer with its own https address, run `node server/main.ts --blender` there. It listens on `127.0.0.1:8787` for a web server such as Caddy or nginx to pass requests to; set `PORT` or `HOST` to change that. Enter your https address and the key it prints. No certificate has to be trusted on the headset.
