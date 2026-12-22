@@ -93,8 +93,8 @@ async function models(to: Connection): Promise<string[]> {
   const all = body.data.flatMap((m) => (typeof m.id === "string" ? [m.id.replace(/^models\//, "")] : []));
   return to.provider === "own" ? all : all.filter((id) => !NOT_CHAT.test(id));
 }
-/** These services list everything they offer, including models that can't hold a conversation. */
-const NOT_CHAT = /embed|tts|image|audio|whisper|moderation|realtime|transcribe|veo|imagen|sora|dall-e/i;
+/** These services list everything they offer, including models that can't hold a conversation or answer right away. */
+const NOT_CHAT = /embed|tts|image|audio|whisper|moderation|realtime|transcribe|veo|imagen|sora|dall-e|:batch$/i;
 
 const PLAIN_HTTP = "Safari does not let a secure page like this one reach a plain http address. Give the model an https address, or run this project's server beside it.";
 const blocked = (url: string) => location.protocol === "https:" && /^http:/i.test(url);
