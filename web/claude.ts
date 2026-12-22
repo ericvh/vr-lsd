@@ -57,6 +57,7 @@ interface Sample {
 export interface ClaudePage {
   use(name: "sample"): Promise<Sample | null>;
   use(name: "dictation"): Promise<Dictation | null>;
+  use(name: "downloads"): Promise<{ save(file: { filename: string; data: Blob }): Promise<unknown> } | null>;
   hot?: { snapshot(save: () => unknown): void; ready?(start: (data: unknown) => void): void; data?: unknown };
 }
 export interface Dictation {

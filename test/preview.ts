@@ -21,12 +21,16 @@ try {
   });
   const html = await readFile("dist-preview/index.html");
   await page.route("https://preview.test/", (r) => r.fulfill({ contentType: "text/html", body: html }));
+  const viewer = await readFile("dist-preview/viewer.html");
+  await page.route("https://preview.test/viewer.html", (r) => r.fulfill({ contentType: "text/html", body: viewer }));
   await page.addInitScript((reply) => {
     const w = window as any;
     let final: any;
     w.claude = {
       use: async (name: string) =>
-        name === "sample"
+        name === "downloads"
+          ? { save: async ({ filename, data }: any) => (w.saved = { filename, html: await data.text() }) }
+          : name === "sample"
           ? async (input: string, { onText }: any) => {
               w.sent = input;
               onText({ text: "Thinking..." });
@@ -45,6 +49,11 @@ try {
   assert.match((await page.textContent("#spent"))!, /^Last: roughly [\d,]+ tokens\. Total: roughly [\d,]+ tokens$/);
   assert.match((await page.textContent("#fine-print"))!, /estimates/);
   assert.doesNotMatch((await page.textContent("#usage"))!, /\$/);
+  await page.click("#share");
+  await page.waitForFunction(() => document.getElementById("status")!.textContent!.includes("Saved a view-only copy"));
+  const saved = await page.evaluate(() => (window as any).saved);
+  assert.match(saved.filename, /\.html$/);
+  assert.match(saved.html, /id="world">\{"version":1/);
   await page.click("#spent");
   await page.waitForTimeout(300);
   if (process.argv[2]) await page.screenshot({ path: `${process.argv[2]}/13-preview-usage.png` });

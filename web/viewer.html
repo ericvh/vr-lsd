@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The build puts the policy here: only this page's own script runs, and it cannot contact anything. -->
+<title>A world to walk through</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="view" aria-label="The world. Drag to look around, W A S D or arrow keys to walk."></canvas>
+<header>
+  <h1 id="name">A world to walk through</h1>
+  <button id="enter" hidden>Enter in VR</button>
+</header>
+<main>
+  <div id="caption" hidden><p id="status" role="status"></p></div>
+  <p id="keys"><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to run, drag to look</p>
+</main>
+<script type="application/json" id="world">null</script>
+<script type="module" src="./viewer.ts"></script>
+</body>
+</html>
