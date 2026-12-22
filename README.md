@@ -52,6 +52,10 @@ Give a local model room to read the whole world. Ollama's default context is sma
 
 While you are in VR the microphone stays open, and the browser's own speech recognition may send audio to its maker (Apple, for Safari). Only the words around a pinch are sent to the AI.
 
+## Put it online
+
+`.github/workflows/pages.yml` publishes the built page to GitHub Pages each time `main` changes. Turn it on once under **Settings > Pages > Source: GitHub Actions**. A private repo needs a paid GitHub plan for this. The page is public even when the repo is private. It holds no keys, and the build stops if anything in it looks like one. Visitors enter their own.
+
 ## Settings
 
 | Variable | Meaning | Default |
