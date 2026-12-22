@@ -13,15 +13,59 @@ const vec3 = (min: number, max: number) =>
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 
-export const PartSchema = z.object({
-  shape: z.enum(["box", "sphere", "cylinder", "cone", "torus", "crystal", "disc"]),
-  size: vec3(0.01, 200),
+const vec2 = (min: number, max: number) => z.tuple([clamped(min, max), clamped(-200, 200)]);
+const around = z.array(vec2(-200, 200)).min(3).max(40);
+
+/** Basic shapes are stretched to a size. The last three are drawn from points, in meters. */
+export const SHAPES = ["box", "sphere", "cylinder", "cone", "torus", "crystal", "disc", "turned", "tube", "cutout"] as const;
+const PartFields = z.object({
+  shape: z.enum(SHAPES),
+  size: vec3(0.01, 200).optional(),
   at: vec3(-200, 200).default([0, 0, 0]),
   rotate: vec3(-360, 360).default([0, 0, 0]),
   color,
   glow: clamped(0, 1).default(0),
   opacity: clamped(0.05, 1).default(1),
+  /** 0 is dull, 1 is polished metal. Only the realistic look shows it. */
+  metal: clamped(0, 1).optional(),
+  /** Repeats the part this many times in a ring around the thing's upright middle line. */
+  ring: clamped(1, 48).transform(Math.round).optional(),
+  /** turned: [distance from the middle, height] points, spun into a solid. cutout: [x, y] points around a flat shape. */
+  outline: z.array(vec2(-200, 200)).min(2).max(40).optional(),
+  /** cutout: the shapes cut out of it. */
+  holes: z.array(around).max(12).optional(),
+  /** cutout: how thick it is, front to back. */
+  depth: clamped(0.005, 200).optional(),
+  /** Curve through the outline's points instead of joining them with straight lines. */
+  smooth: z.boolean().optional(),
+  /** tube: the points it bends through. */
+  path: z.array(vec3(-200, 200)).min(2).max(24).optional(),
+  /** tube: how thick it is at the start, and at the end if that differs. */
+  width: clamped(0.004, 50).optional(),
+  widthEnd: clamped(0.004, 50).optional(),
 });
+
+/** Refuses parts that miss what their shape needs, so the drawing code never has to guess. */
+function complete(part: z.infer<typeof PartFields>, ctx: z.RefinementCtx) {
+  const need = (ok: boolean, path: string, message: string) => {
+    if (!ok) ctx.addIssue({ code: "custom", path: [path], message });
+  };
+  const { shape, size, outline, path } = part;
+  if (shape === "turned") {
+    need(!!outline?.some(([r]) => Math.abs(r) > 0.001), "outline", "a turned part needs an outline");
+  } else if (shape === "cutout") {
+    need(!!outline && Math.abs(area(outline)) > 1e-6, "outline", "a cutout needs an outline that encloses something");
+  } else if (shape === "tube") {
+    need(!!path?.some((p) => Math.hypot(...p.map((v, i) => v - path[0]![i]!)) > 0.005), "path", "a tube needs a path");
+  } else need(!!size, "size", "this shape needs a size");
+}
+const area = (points: [number, number][]) =>
+  points.reduce((sum, [x, y], i) => {
+    const [nx, ny] = points[(i + 1) % points.length]!;
+    return sum + (x * ny - nx * y) / 2;
+  }, 0);
+
+export const PartSchema = PartFields.superRefine(complete);
 
 /** How the finished world is drawn. Changing it needs no new building. */
 export const StyleSchema = z.enum(["wireframe", "cartoon", "realistic"]);
@@ -48,7 +92,7 @@ export const ThingSchema = z.object({
 });
 
 const SketchSchema = ThingSchema.extend({
-  parts: z.array(PartSchema.extend({ color: color.default("#9fd8ff") })).min(1).max(LIMITS.parts),
+  parts: z.array(PartFields.extend({ color: color.default("#9fd8ff") }).superRefine(complete)).min(1).max(LIMITS.parts),
 });
 
 export const SkySchema = z.object({
@@ -130,7 +174,7 @@ export function emptyWorld(): World {
 }
 
 const instances = (things: Thing[]) =>
-  things.reduce((n, t) => n + t.parts.length * (t.scatter?.count ?? 1), 0);
+  things.reduce((n, t) => n + t.parts.reduce((m, p) => m + (p.ring ?? 1), 0) * (t.scatter?.count ?? 1), 0);
 
 /** Returns a new world, or a reason the change could not be made. Never mutates its input. */
 export function applyOp(world: World, op: Op): { world: World } | { error: string } {

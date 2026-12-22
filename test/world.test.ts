@@ -101,3 +101,32 @@ test("the look can change by itself, and worlds saved before looks existed still
   const { style: _, ...old } = forest;
   assert.equal(WorldSchema.parse(old).style, "cartoon");
 });
+
+const add = (...parts: object[]) => ({ op: "add", thing: { id: "x", name: "x", at: [0, 0, 0], parts: parts.map((p) => ({ color: "#ffffff", ...p })) } });
+
+test("parts drawn from points survive saving, and incomplete ones are refused", () => {
+  const lamp = op(add(
+    { shape: "turned", outline: [[0, 0], [0.4, 0], [0.2, 0.8], [0, 0.8]], smooth: true, metal: 1 },
+    { shape: "tube", path: [[0, 0, 0], [0.1, 0.6, 0]], width: 0.2, widthEnd: 0.04, ring: 6 },
+    { shape: "cutout", outline: [[-1, 0], [1, 0], [1, 2], [-1, 2]], holes: [[[-0.3, 0.5], [0.3, 0.5], [0, 1.4]]], depth: 0.2 },
+  ));
+  const r = applyOp(emptyWorld(), lamp);
+  assert.ok("world" in r);
+  assert.deepEqual(WorldSchema.parse(JSON.parse(JSON.stringify(r.world))), r.world);
+  for (const bad of [
+    { shape: "turned" },
+    { shape: "turned", outline: [[0, 0], [0, 1]] },
+    { shape: "tube", path: [[1, 1, 1], [1, 1, 1]] },
+    { shape: "cutout", outline: [[0, 0], [1, 1], [2, 2]] },
+    { shape: "box" },
+  ]) assert.equal(OpSchema.safeParse(add(bad)).success, false, JSON.stringify(bad));
+});
+
+test("parts repeated in a ring count toward the limit on detail", () => {
+  const ringed = (ring: number) => {
+    const { thing, ...rest } = add({ shape: "box", size: [1, 1, 1], ring });
+    return applyOp(emptyWorld(), op({ ...rest, thing: { ...thing, scatter: { count: 150, radius: 5 } } }));
+  };
+  assert.ok("world" in ringed(40));
+  assert.ok("error" in ringed(41));
+});

@@ -19,6 +19,8 @@ The link goes through a temporary public address, because headsets only allow im
 
 Each new thing appears first as a wireframe sketch, fills in with its main shapes, then gains detail. **Look** sets how finished things are drawn: wireframe, cartoon or realistic. In VR, ask for it out loud, for example "make it look realistic".
 
+Things are built from basic shapes, plus outlines spun into rounds (vases, domes), bent tubes (branches, handles) and flat shapes with holes (walls with windows, gears). All of them are saved as plain data, so worlds and view-only copies stay small.
+
 On a screen, walk with W A S D or the arrow keys, hold Shift to run, and drag to look. Press Enter to type a request, and Escape to go back to walking.
 
 After each request, the page shows the tokens it used, about what it cost, and the total since the page was opened. Click that line for every request. Costs use list prices kept in `shared/usage.ts`; if another model took over a declined request, both are counted, so the figure can be slightly high. The claude.ai preview gets no real counts, so it shows rough estimates and no cost.

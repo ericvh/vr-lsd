@@ -1,6 +1,7 @@
 // Draws a world. The only file that would be replaced by a native app's own renderer.
 import * as THREE from "three";
 import type { Part, Sky, Style, Thing, Vec3, World } from "../shared/world.ts";
+import { drawFromPoints, fromPoints, grown, isOpen } from "./shapes.ts";
 
 const RAD = Math.PI / 180;
 const GROW_SECONDS = 0.9;
@@ -9,7 +10,8 @@ const GRID_TILE = 10; // meters
 const PATCH_TILE = 4 * GRID_TILE;
 
 // Every shape fits a 1 m cube, so "size" is simply its scale.
-const shapes = (round: number, rings: number): Record<Part["shape"], THREE.BufferGeometry> => ({
+type Basic = Exclude<Part["shape"], "turned" | "tube" | "cutout">;
+const shapes = (round: number, rings: number): Record<Basic, THREE.BufferGeometry> => ({
   box: new THREE.BoxGeometry(1, 1, 1),
   sphere: new THREE.SphereGeometry(0.5, round, rings),
   cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, round),
@@ -39,12 +41,15 @@ interface Built {
   group: THREE.Group;
   copies: Copy[];
   meshes: THREE.InstancedMesh[];
-  offsets: THREE.Matrix4[];
+  /** Where each mesh sits in the thing. More than one when the part repeats in a ring. */
+  offsets: THREE.Matrix4[][];
+  /** Shapes made for this thing alone, to free with it. */
+  ownShapes: THREE.BufferGeometry[];
   /** Which part each mesh draws, because cartoon parts have a second mesh for their outline. */
   partOf: number[];
   /** When each part begins to appear. Later parts wait their turn. */
   partBorn: number[];
-  halos: { points: THREE.Points; at: THREE.Vector3 }[];
+  halos: { points: THREE.Points; at: THREE.Vector3[] }[];
   settled: boolean;
 }
 
@@ -373,7 +378,9 @@ export class WorldScene {
         depthWrite: false,
       });
     }
+    const metal = part.metal ?? 0;
     const common = {
+      side: isOpen(part) ? THREE.DoubleSide : THREE.FrontSide,
       color: part.color,
       emissive: part.color,
       emissiveIntensity: part.glow * 1.1,
@@ -384,10 +391,11 @@ export class WorldScene {
     if (style === "cartoon") return new THREE.MeshToonMaterial({ ...common, gradientMap: this.#bands });
     return new THREE.MeshStandardMaterial({
       ...common,
-      roughness: part.shape === "crystal" || part.opacity < 1 ? 0.12 : 0.95,
+      roughness: part.shape === "crystal" || part.opacity < 1 ? 0.12 : 0.95 - 0.55 * metal,
+      metalness: metal,
       roughnessMap: this.#grain,
       bumpMap: this.#grain,
-      bumpScale: 1.5,
+      bumpScale: 1.5 * (1 - metal),
       flatShading: part.shape === "crystal",
     });
   }
@@ -399,41 +407,52 @@ export class WorldScene {
     group.rotation.y = thing.turn * RAD;
     group.scale.setScalar(thing.scale);
     const copies = layOut(thing);
-    const built: Built = { thing, group, copies, meshes: [], offsets: [], partOf: [], partBorn: [], halos: [], settled: false };
+    const built: Built = { thing, group, copies, meshes: [], offsets: [], ownShapes: [], partOf: [], partBorn: [], halos: [], settled: false };
     thing.parts.forEach((part, index) => {
       built.partBorn.push(births[index] ?? now + (index - births.length) * (thing.draft ? 0.05 : 0.13));
       const plain = !thing.draft && style !== "wireframe";
       const [rx, ry, rz] = part.rotate;
+      const look = thing.draft ? "wireframe" : style;
+      const own = fromPoints(part) ? drawFromPoints(part, look) : null;
+      const ring = Array.from({ length: part.ring ?? 1 }, (_, i, all = part.ring ?? 1) => new THREE.Matrix4().makeRotationY((i / all) * Math.PI * 2));
+      const place = new THREE.Matrix4().compose(
+        new THREE.Vector3(...part.at),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx * RAD, ry * RAD, rz * RAD)),
+        new THREE.Vector3(1, 1, 1),
+      );
+      const bounds = new THREE.Box3();
+      if (own) bounds.setFromBufferAttribute(own.getAttribute("position") as THREE.BufferAttribute);
+      const middle = own ? bounds.getCenter(new THREE.Vector3()) : new THREE.Vector3();
+      const size = own ? bounds.getSize(new THREE.Vector3()).toArray() : part.size!;
       const draw = (material: THREE.Material, extra: number) => {
-        const mesh = new THREE.InstancedMesh(SHAPES[thing.draft ? "wireframe" : style][part.shape], material, copies.length);
+        const shape = own ? (extra ? grown(own, extra / 2) : own) : SHAPES[look][part.shape as Basic];
+        if (own) built.ownShapes.push(shape);
+        const stretch = own ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(...size).addScalar(extra);
+        const mesh = new THREE.InstancedMesh(shape, material, copies.length * ring.length);
         mesh.userData.thingId = thing.id;
         mesh.frustumCulled = false; // copies move, and stale bounds would make them vanish
         mesh.castShadow = mesh.receiveShadow = plain && part.opacity > 0.6;
         group.add(mesh);
         built.meshes.push(mesh);
         built.partOf.push(index);
-        built.offsets.push(
-          new THREE.Matrix4().compose(
-            new THREE.Vector3(...part.at),
-            new THREE.Quaternion().setFromEuler(new THREE.Euler(rx * RAD, ry * RAD, rz * RAD)),
-            new THREE.Vector3(...part.size).addScalar(extra),
-          ),
-        );
+        built.offsets.push(ring.map((turn) => turn.clone().multiply(place).scale(stretch)));
       };
       draw(this.#material(part, style, thing.draft), 0);
-      if (plain && style === "cartoon" && part.opacity === 1 && part.glow < 0.7 && Math.min(...part.size) > OUTLINE * 2) {
+      // The thinnest parts would drown in ink.
+      const thinnest = part.shape === "tube" ? Math.min(part.width ?? 0.1, part.widthEnd ?? 1e9) : Math.min(...size);
+      if (plain && style === "cartoon" && part.opacity === 1 && part.glow < 0.7 && thinnest > OUTLINE * 2) {
         const ink = new THREE.Color(part.color).multiplyScalar(0.16);
         draw(new THREE.MeshBasicMaterial({ color: ink, side: THREE.BackSide }), (OUTLINE * 2) / thing.scale);
       }
       if (plain && part.glow > 0.3) {
         const shape = new THREE.BufferGeometry().setAttribute(
           "position",
-          new THREE.BufferAttribute(new Float32Array(copies.length * 3), 3),
+          new THREE.BufferAttribute(new Float32Array(copies.length * ring.length * 3), 3),
         );
         const points = new THREE.Points(
           shape,
           new THREE.PointsMaterial({
-            size: Math.min(Math.max(...part.size) * 2.6 * thing.scale, 60),
+            size: Math.min(Math.max(...size) * 2.6 * thing.scale, 60),
             map: this.#dot,
             color: part.color,
             transparent: true,
@@ -444,7 +463,7 @@ export class WorldScene {
         );
         points.frustumCulled = false;
         group.add(points);
-        built.halos.push({ points, at: new THREE.Vector3(...part.at) });
+        built.halos.push({ points, at: ring.map((turn) => middle.clone().applyMatrix4(place).applyMatrix4(turn)) });
       }
     });
     this.scene.add(group);
@@ -458,6 +477,7 @@ export class WorldScene {
       (mesh.material as THREE.Material).dispose();
       mesh.dispose();
     }
+    for (const shape of built.ownShapes) shape.dispose();
     for (const { points } of built.halos) {
       points.geometry.dispose();
       (points.material as THREE.Material).dispose();
@@ -473,7 +493,7 @@ export class WorldScene {
 
   #pose(b: Built, now: number) {
     let growing = false;
-    const grown = (index: number, copy: number) => {
+    const sizeNow = (index: number, copy: number) => {
       const t = Math.min(1, Math.max(0, (now - b.partBorn[index]! - (copy / b.copies.length) * 0.8) / GROW_SECONDS));
       if (t < 1) growing = true;
       return Math.max(1 - (1 - t) ** 3 * Math.cos(t * 5), 0.0001); // springs slightly past full size, then rests
@@ -502,12 +522,18 @@ export class WorldScene {
         this.#scale.setScalar(size),
       );
       b.meshes.forEach((mesh, j) => {
-        this.#matrix.multiplyMatrices(this.#copyMatrix, b.offsets[j]!);
-        mesh.setMatrixAt(i, this.#matrix.scale(this.#scale.setScalar(grown(b.partOf[j]!, i))));
+        const offsets = b.offsets[j]!;
+        this.#scale.setScalar(sizeNow(b.partOf[j]!, i));
+        offsets.forEach((offset, k) => {
+          this.#matrix.multiplyMatrices(this.#copyMatrix, offset);
+          mesh.setMatrixAt(i * offsets.length + k, this.#matrix.scale(this.#scale));
+        });
       });
       for (const { points, at } of b.halos) {
-        this.#position.copy(at).applyMatrix4(this.#copyMatrix);
-        points.geometry.getAttribute("position").setXYZ(i, this.#position.x, this.#position.y, this.#position.z);
+        at.forEach((spot, k) => {
+          this.#position.copy(spot).applyMatrix4(this.#copyMatrix);
+          points.geometry.getAttribute("position").setXYZ(i * at.length + k, this.#position.x, this.#position.y, this.#position.z);
+        });
       }
     });
     for (const mesh of b.meshes) mesh.instanceMatrix.needsUpdate = true;
