@@ -309,7 +309,7 @@ async function signIn() {
     }
     assert.equal(request.headers().authorization, "Bearer sk-or-new");
     if (to.pathname === "/api/v1/key") return route.fulfill({ headers, json: { data: {} } });
-    if (to.pathname === "/api/v1/models") return route.fulfill({ headers, json: { data: [{ id: "acme/image-1" }, { id: "acme/one" }, { id: "anthropic/claude-opus-5.6" }] } });
+    if (to.pathname === "/api/v1/models") return route.fulfill({ headers, json: { data: [{ id: "acme/image-1" }, { id: "acme/one" }, { id: "acme/one:batch" }, { id: "anthropic/claude-opus-5.6" }] } });
     sent.push(request.postDataJSON());
     const chunks = [{ choices: [{ delta: { content: CASTLE }, finish_reason: "stop" }] }, { choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, cost: 0.0123 } }];
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n" });
@@ -326,7 +326,7 @@ async function signIn() {
   await page.waitForFunction(() => document.getElementById("ai-title")!.textContent!.includes("Choose a model"));
   assert.equal(page.url(), site);
   assert.equal(await page.inputValue("#ai-model"), "anthropic/claude-opus-5.6");
-  assert.equal(await page.locator('#ai-model [value="acme/image-1"]').count(), 0);
+  assert.equal(await page.locator("#ai-model option").count(), 3); // "Choose one" and the two that can answer here
   await page.click("#ai-next");
   await page.fill("#said", "a castle");
   await page.click("#make");
