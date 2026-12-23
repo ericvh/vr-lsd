@@ -58,7 +58,16 @@ const worldIn = (html: string) => JSON.parse(html.match(/<script type="applicati
 const still: World = WorldSchema.parse({
   ...emptyWorld(),
   sky: { ...emptyWorld().sky, stars: 0 },
-  things: [{ id: "tower", name: "tower", at: [0, 0, -9], parts: [{ shape: "box", size: [2, 5, 2], at: [0, 2.5, 0], color: "#cc5544" }] }],
+  things: [
+    { id: "tower", name: "tower", at: [0, 0, -9], parts: [{ shape: "box", size: [2, 5, 2], at: [0, 2.5, 0], color: "#cc5544" }] },
+    {
+      id: "lamp", name: "lamp", at: [-3, 0, -8], parts: [
+        { shape: "turned", outline: [[0, 0], [0.6, 0], [0.2, 0.3], [0.2, 1], [0, 1]], smooth: true, metal: 1, color: "#b5803a" },
+        { shape: "tube", path: [[0.2, 1, 0], [0.7, 1.6, 0], [0, 2.4, 0]], width: 0.1, ring: 4, color: "#b5803a" },
+        { shape: "cutout", outline: [[-0.4, 0], [0.4, 0], [0, 0.8]], holes: [[[-0.1, 0.2], [0.1, 0.2], [0, 0.4]]], at: [0, 2.4, 0], color: "#ffcc66" },
+      ],
+    },
+  ],
 });
 /** Things grow into place when a world opens. */
 const grown = 4000;

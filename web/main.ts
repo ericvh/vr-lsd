@@ -4,6 +4,7 @@ import { directBuilder, previewBuilder, serverBuilder, type Builder } from "./cl
 import { setUpConnections } from "./connect.ts";
 import { browserVoice, previewVoice, type Voice } from "./voice.ts";
 import { WorldScene } from "./scene.ts";
+import { Models, setUpBlender } from "./models.ts";
 import { Panel } from "./panel.ts";
 import { keyboard, Mover } from "./move.ts";
 import { shareCopy } from "./share.ts";
@@ -59,8 +60,20 @@ mover.rig.add(camera);
 view.scene.add(mover.rig);
 
 const seconds = () => performance.now() / 1000;
+const models = new Models({
+  model(key, model) {
+    view.addModel(key, model);
+    view.show(world, seconds());
+  },
+  change: () => {
+    $("blender-open").textContent = models.connected ? "Blender: on" : "Blender";
+    models.fetchFor(world);
+  },
+  log,
+});
 function show(next: World) {
   world = next;
+  models.fetchFor(world);
   $<HTMLSelectElement>("look").value = world.style;
   view.show(world, seconds());
 }
@@ -86,7 +99,7 @@ $("look").onchange = () => {
 $("share").onclick = async () => {
   if (!$("bar").hidden) return tell("Wait until it is finished building, then share.");
   if (!world.things.length) return tell("Make something first, then share it.");
-  tell(await shareCopy(world));
+  tell(await shareCopy(world, models.files));
 };
 
 const eye = new THREE.Vector3();
@@ -230,6 +243,8 @@ else {
     },
   });
   $("ai-open").hidden = false;
+  setUpBlender(models);
+  void models.start(passcode);
 }
 
 const STAGE: Record<string, string> = { sketch: "Sketching", detail: "Adding detail" };
@@ -286,6 +301,7 @@ async function run(using: Builder, said: string, where: { standing: Vec3; facing
         pointing: where.spot?.at ?? null,
         pointingAt: where.spot?.thingId ?? null,
         earlier: earlier.slice(-6),
+        models: models.connected,
       },
       (event) => {
         if (event.type === "say") answer = event.text;

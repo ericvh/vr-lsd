@@ -1,11 +1,14 @@
 // The web server: hosts the built page and the one endpoint that talks to the AI.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RequestSchema } from "../shared/prompt.ts";
 import type { Ask, AskEvent } from "../shared/ask.ts";
+import { ModelSchema } from "../shared/models.ts";
+import type { Workshop } from "./workshop.ts";
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const TYPES: Record<string, string> = {
@@ -19,15 +22,24 @@ const MAX_AT_ONCE = 3;
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
-export function createApp(ask: Ask, passcode: string) {
+export interface Options {
+  /** With these it answers over https. */
+  secure?: { key: string; cert: string };
+  /** Decides by address who may connect at all. */
+  admit?: (address: string | undefined) => boolean;
+}
+
+/** Without an AI it only makes models, for pages that are hosted somewhere else. */
+export function createApp(ask: Ask | null, passcode: string, workshop: Workshop | null = null, { secure, admit }: Options = {}) {
   let running = 0;
+  const allowed = (req: IncomingMessage) => timingSafeEqual(digest(String(req.headers["x-passcode"] ?? "")), digest(passcode));
 
   async function handleSpeak(req: IncomingMessage, res: ServerResponse) {
     // The address may be public while testing on a headset, and each request costs money.
-    const given = String(req.headers["x-passcode"] ?? "");
-    if (!timingSafeEqual(digest(given), digest(passcode))) {
+    if (!allowed(req)) {
       return sendError(res, 401, "Open the full link that the server printed, including the part after #.");
     }
+    if (!ask) return sendError(res, 404, "This server only makes models.");
     if (running >= MAX_AT_ONCE) return sendError(res, 429, "Still working on earlier requests.");
     running++;
     try {
@@ -59,6 +71,39 @@ export function createApp(ask: Ask, passcode: string) {
     }
   }
 
+  /** Pages on any site may ask, because the passcode is what decides. */
+  async function handleModel(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader("access-control-allow-origin", "*");
+    const say = (status: number, message: string) => void res.writeHead(status, { "content-type": "text/plain" }).end(message);
+    if (req.method === "OPTIONS") {
+      return void res.writeHead(204, { "access-control-allow-headers": "content-type, x-passcode", "access-control-allow-methods": "GET, POST", "access-control-max-age": "86400" }).end();
+    }
+    if (!allowed(req)) return say(401, "The Blender server did not accept that key. Copy the one it printed when it started.");
+    // Having no Blender is normal, so asking about it is not an error.
+    if (req.method === "GET") return void res.writeHead(workshop ? 200 : 204).end();
+    if (!workshop) return say(404, "This server has no Blender.");
+    if (req.method !== "POST") return say(405, "Not allowed");
+    const body = await readBody(req);
+    let json: unknown;
+    try {
+      json = JSON.parse(body ?? "");
+    } catch {
+      return say(400, "The request was not readable.");
+    }
+    const model = ModelSchema.safeParse(json);
+    if (!model.success) return say(400, "Blender has no builder for that.");
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    try {
+      const file = await workshop.make(model.data, gone.signal);
+      res.writeHead(200, { "content-type": "model/gltf-binary", "cache-control": "no-store" }).end(file);
+    } catch (error) {
+      if (gone.signal.aborted) return;
+      console.error("Blender failed:", error instanceof Error ? error.message : error);
+      say(500, "Blender could not make that one.");
+    }
+  }
+
   async function handleFile(req: IncomingMessage, res: ServerResponse) {
     let name: string;
     try {
@@ -83,9 +128,13 @@ export function createApp(ask: Ask, passcode: string) {
     }
   }
 
-  return createServer((req, res) => {
+  const answer = (req: IncomingMessage, res: ServerResponse) => {
     const route =
-      req.method === "POST" && req.url === "/api/speak"
+      req.url === "/api/model"
+        ? handleModel(req, res)
+        : !ask && req.method === "GET"
+          ? Promise.resolve(void res.writeHead(200, { "content-type": "text/plain" }).end("This is a Blender server. In the app, press Blender and enter the address and key that this server printed."))
+        : req.method === "POST" && req.url === "/api/speak"
         ? handleSpeak(req, res)
         : req.method === "GET"
           ? handleFile(req, res)
@@ -95,7 +144,10 @@ export function createApp(ask: Ask, passcode: string) {
       if (!res.headersSent) sendError(res, 500, "The server had a problem.");
       else res.end();
     });
-  });
+  };
+  const server = secure ? createSecureServer(secure, answer) : createServer(answer);
+  if (admit) server.on("connection", (socket) => void (admit(socket.remoteAddress) || socket.destroy()));
+  return server;
 }
 
 function sendError(res: ServerResponse, status: number, message: string) {

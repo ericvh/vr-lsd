@@ -19,6 +19,7 @@
       <option value="realistic">Realistic</option>
     </select>
     <button id="ai-open" hidden>Choose an AI</button>
+    <button type="button" id="blender-open" hidden>Blender</button>
     <button type="button" id="share">Share a copy</button>
     <button id="enter" hidden>Enter in VR</button>
   </div>
@@ -78,11 +79,35 @@
       </label>
     </div>
     <p id="ai-problem" role="status"></p>
-    <div id="ai-buttons">
+    <div id="ai-buttons" class="buttons">
       <button type="button" id="ai-forget" hidden>Remove key</button>
       <button type="button" id="ai-cancel">Close</button>
       <button type="button" id="ai-back" hidden>Back</button>
       <button id="ai-next" hidden>Test it</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="blender" aria-labelledby="blender-title">
+  <form id="blender-form">
+    <h2 id="blender-title">Detailed models from Blender</h2>
+    <p>A Blender server of your own can make detailed trees, rocks and mountains. This is optional: without it, or while it is off, everything is built from simpler shapes.</p>
+    <ol>
+      <li>On the computer that has Blender, run <b>npm run blender</b> in <a href="https://github.com/ericvh/vr-lsd#detailed-models-from-blender" target="_blank" rel="noopener">this project's folder</a>.</li>
+      <li>Let this device trust that computer, once. A public name of your own needs no such step. <a href="https://github.com/ericvh/vr-lsd#use-a-public-name-with-nothing-to-install-on-the-headset" target="_blank" rel="noopener">How to do either</a></li>
+      <li>Enter the address and key it prints. They stay the same each time.</li>
+    </ol>
+    <label>Address
+      <input id="blender-address" type="text" inputmode="url" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://my-computer.local:8787">
+    </label>
+    <label>Key
+      <input id="blender-key" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false">
+      <small>Both are saved in this browser, which connects straight to that computer.</small>
+    </label>
+    <p id="blender-problem" role="status"></p>
+    <div class="buttons">
+      <button type="button" id="blender-forget" hidden>Remove server</button>
+      <button type="button" id="blender-close">Close</button>
+      <button id="blender-connect">Connect</button>
     </div>
   </form>
 </dialog>

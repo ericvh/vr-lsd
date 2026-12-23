@@ -1,5 +1,6 @@
 // What Claude is told. Shared by the server and the claude.ai preview so both build the same way.
 import { z } from "zod";
+import { MODEL_GUIDE } from "./models.ts";
 import { WorldSchema, LIMITS } from "./world.ts";
 
 const point = z.tuple([z.number(), z.number(), z.number()]);
@@ -15,6 +16,8 @@ export const RequestSchema = z.object({
   pointingAt: z.string().max(40).nullable(),
   /** The last few things they said, oldest first, so "make it taller" makes sense. */
   earlier: z.array(z.string().max(1000)).max(6),
+  /** Whether a Blender server is connected to make detailed models. */
+  models: z.boolean().default(false),
 });
 export type SpeakRequest = z.infer<typeof RequestSchema>;
 
@@ -37,8 +40,15 @@ Changes you can make:
 
 {"op":"add","thing":{"id":"glow-forest","name":"glowing forest","at":[x,0,z],"turn":0,"scale":1,"parts":[...],"scatter":null,"motion":"none"}}
 - id: the sketch's id, otherwise a new one: lowercase words joined by hyphens, not already in the world. at: the center of its base.
-- parts: 1 to ${LIMITS.parts} simple shapes that together read clearly as the thing. Each is {"shape":"cone","size":[width,height,depth],"at":[x,y,z],"rotate":[x,y,z],"color":"#rrggbb","glow":0,"opacity":1}. "at" is the part's center relative to the thing's base, so a 3 m trunk has y 1.5.
-- shapes: box, sphere, cylinder (upright), cone (point up), torus (flat ring lying down, height is its thickness), crystal (eight-sided gem), disc (thin round, good for ponds and paths).
+- parts: 1 to ${LIMITS.parts} shapes that together read clearly as the thing. Each is {"shape":"cone","size":[width,height,depth],"at":[x,y,z],"rotate":[x,y,z],"color":"#rrggbb","glow":0,"opacity":1}. "at" is the part's center relative to the thing's base, so a 3 m trunk has y 1.5.
+- basic shapes: box, sphere, cylinder (upright), cone (point up), torus (flat ring lying down, height is its thickness), crystal (eight-sided gem), disc (thin round, good for ponds and paths).
+- Three more shapes are drawn from points in meters, measured from the part's "at" (0,0,0 if left out), and take no size. Use them wherever a basic shape would look crude:
+  - turned: an outline spun around the upright middle, for anything round with a profile: vases, lamps, domes, towers, bells, wheels, bottles. {"shape":"turned","outline":[[0,0],[0.4,0],[0.5,0.3],[0.2,0.8],[0,0.8]],"smooth":true,"color":"#b5803a"}. Each point is [distance from the middle, height], from the bottom up. Start and end at distance 0 to close it. 2 to 40 points.
+  - tube: a round bar bent through points, for handles, branches, roots, horns, tails, rails and cables. {"shape":"tube","path":[[0,0,0],[0.1,0.6,0],[0.5,1,0]],"width":0.2,"widthEnd":0.04,"color":"#5a4433"}. widthEnd tapers it. 2 to 24 points; repeat the first point last to close a loop, which makes a thin ring.
+  - cutout: a flat shape with thickness, for walls with windows, arches, gears, leaves, wings, signs and stars. {"shape":"cutout","outline":[[-1,0],[1,0],[1,2],[-1,2]],"holes":[[[-0.3,0.5],[0.3,0.5],[0.3,1.4],[-0.3,1.4]]],"depth":0.2,"color":"#998877"}. Points are [x,y]; it stands upright facing z. Holes lie inside the outline and do not touch.
+  - "smooth":true curves through the outline's points. Leave it out for crisp corners.
+- "ring":6 on any part repeats it 6 times, evenly spaced around the thing's upright middle. Place it off center with "at", or in the points. Use it for posts, spokes, petals, columns and rivets instead of writing each one. At most 48.
+- "metal":1 makes polished metal, 0.5 worn metal.
 - glow 0 to 1 makes a part light up. Opacity below 1 is see-through.
 - scatter: {"count":40,"radius":12,"sizeVariation":0.4} repeats the whole thing around "at". Use it for forests, flowers, stones, crowds and swarms instead of many adds. count is at most ${LIMITS.copies}. With scatter, design ONE copy in parts.
 - motion: none, spin, bob (up and down), sway (like a tree), pulse (size), drift (wander slowly).
@@ -71,6 +81,7 @@ const round = (v: number[]) => v.map((n) => Math.round(n * 10) / 10);
 
 export function userMessage(r: SpeakRequest): string {
   return [
+    r.models ? MODEL_GUIDE : "",
     `World now:\n${JSON.stringify(r.world)}`,
     r.earlier.length ? `They said earlier, oldest first:\n${JSON.stringify(r.earlier)}` : "",
     `They stand at ${JSON.stringify(round(r.standing))} facing direction ${JSON.stringify(round(r.facing))}.`,

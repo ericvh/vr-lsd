@@ -1,27 +1,66 @@
 // The saved world format and the only changes anyone, Claude included, can make to it.
 // Nothing here knows about browsers or three.js, so a future app can reuse it as is.
 import { z } from "zod";
-
-z.config({ jitless: true }); // the page forbids code made from text, which zod would otherwise try
+import { clamped, color, vec3 } from "./checks.ts";
+import { ModelSchema } from "./models.ts";
 
 export const LIMITS = { objects: 200, parts: 24, copies: 150, instances: 6000, opsPerRequest: 60 };
 
-const clamped = (min: number, max: number) =>
-  z.number().transform((n) => Math.min(max, Math.max(min, n)));
-const vec3 = (min: number, max: number) =>
-  z.tuple([clamped(min, max), clamped(min, max), clamped(min, max)]);
-const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 
-export const PartSchema = z.object({
-  shape: z.enum(["box", "sphere", "cylinder", "cone", "torus", "crystal", "disc"]),
-  size: vec3(0.01, 200),
+const vec2 = (min: number, max: number) => z.tuple([clamped(min, max), clamped(-200, 200)]);
+const around = z.array(vec2(-200, 200)).min(3).max(40);
+
+/** Basic shapes are stretched to a size. The last three are drawn from points, in meters. */
+export const SHAPES = ["box", "sphere", "cylinder", "cone", "torus", "crystal", "disc", "turned", "tube", "cutout"] as const;
+const PartFields = z.object({
+  shape: z.enum(SHAPES),
+  size: vec3(0.01, 200).optional(),
   at: vec3(-200, 200).default([0, 0, 0]),
   rotate: vec3(-360, 360).default([0, 0, 0]),
   color,
   glow: clamped(0, 1).default(0),
   opacity: clamped(0.05, 1).default(1),
+  /** 0 is dull, 1 is polished metal. Only the realistic look shows it. */
+  metal: clamped(0, 1).optional(),
+  /** Repeats the part this many times in a ring around the thing's upright middle line. */
+  ring: clamped(1, 48).transform(Math.round).optional(),
+  /** turned: [distance from the middle, height] points, spun into a solid. cutout: [x, y] points around a flat shape. */
+  outline: z.array(vec2(-200, 200)).min(2).max(40).optional(),
+  /** cutout: the shapes cut out of it. */
+  holes: z.array(around).max(12).optional(),
+  /** cutout: how thick it is, front to back. */
+  depth: clamped(0.005, 200).optional(),
+  /** Curve through the outline's points instead of joining them with straight lines. */
+  smooth: z.boolean().optional(),
+  /** tube: the points it bends through. */
+  path: z.array(vec3(-200, 200)).min(2).max(24).optional(),
+  /** tube: how thick it is at the start, and at the end if that differs. */
+  width: clamped(0.004, 50).optional(),
+  widthEnd: clamped(0.004, 50).optional(),
 });
+
+/** Refuses parts that miss what their shape needs, so the drawing code never has to guess. */
+function complete(part: z.infer<typeof PartFields>, ctx: z.RefinementCtx) {
+  const need = (ok: boolean, path: string, message: string) => {
+    if (!ok) ctx.addIssue({ code: "custom", path: [path], message });
+  };
+  const { shape, size, outline, path } = part;
+  if (shape === "turned") {
+    need(!!outline?.some(([r]) => Math.abs(r) > 0.001), "outline", "a turned part needs an outline");
+  } else if (shape === "cutout") {
+    need(!!outline && Math.abs(area(outline)) > 1e-6, "outline", "a cutout needs an outline that encloses something");
+  } else if (shape === "tube") {
+    need(!!path?.some((p) => Math.hypot(...p.map((v, i) => v - path[0]![i]!)) > 0.005), "path", "a tube needs a path");
+  } else need(!!size, "size", "this shape needs a size");
+}
+const area = (points: [number, number][]) =>
+  points.reduce((sum, [x, y], i) => {
+    const [nx, ny] = points[(i + 1) % points.length]!;
+    return sum + (x * ny - nx * y) / 2;
+  }, 0);
+
+export const PartSchema = PartFields.superRefine(complete);
 
 /** How the finished world is drawn. Changing it needs no new building. */
 export const StyleSchema = z.enum(["wireframe", "cartoon", "realistic"]);
@@ -45,10 +84,12 @@ export const ThingSchema = z.object({
   motion: MotionSchema.default("none"),
   /** A rough outline that the finished thing will replace. */
   draft: z.boolean().default(false),
+  /** A detailed model to show in place of the parts, once a Blender server has made it. */
+  model: ModelSchema.optional(),
 });
 
 const SketchSchema = ThingSchema.extend({
-  parts: z.array(PartSchema.extend({ color: color.default("#9fd8ff") })).min(1).max(LIMITS.parts),
+  parts: z.array(PartFields.extend({ color: color.default("#9fd8ff") }).superRefine(complete)).min(1).max(LIMITS.parts),
 });
 
 export const SkySchema = z.object({
@@ -74,6 +115,7 @@ export const OpSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("sketch"), thing: SketchSchema }),
   z.object({ op: z.literal("add"), thing: ThingSchema }),
   z.object({ op: z.literal("detail"), id, parts: z.array(PartSchema).min(1).max(LIMITS.parts) }),
+  z.object({ op: z.literal("model"), id, model: ModelSchema }),
   z.object({ op: z.literal("style"), style: StyleSchema }),
   z.object({
     op: z.literal("change"),
@@ -130,7 +172,7 @@ export function emptyWorld(): World {
 }
 
 const instances = (things: Thing[]) =>
-  things.reduce((n, t) => n + t.parts.length * (t.scatter?.count ?? 1), 0);
+  things.reduce((n, t) => n + t.parts.reduce((m, p) => m + (p.ring ?? 1), 0) * (t.scatter?.count ?? 1), 0);
 
 /** Returns a new world, or a reason the change could not be made. Never mutates its input. */
 export function applyOp(world: World, op: Op): { world: World } | { error: string } {
@@ -165,6 +207,8 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       if (tint !== undefined || glow !== undefined) {
         next.parts = next.parts.map((p) => ({ ...p, color: tint ?? p.color, glow: glow ?? p.glow }));
       }
+      // The model would hide these changes.
+      if (tint !== undefined || glow !== undefined || op.parts) delete next.model;
       const things = world.things.map((t) => (t === old ? next : t));
       if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
       return { world: { ...world, things } };
@@ -176,6 +220,11 @@ export function applyOp(world: World, op: Op): { world: World } | { error: strin
       const things = world.things.map((t) => (t === old ? { ...old, parts } : t));
       if (instances(things) > LIMITS.instances) return { error: "That is too much detail to draw." };
       return { world: { ...world, things } };
+    }
+    case "model": {
+      const old = world.things.find((t) => t.id === op.id);
+      if (!old) return { error: `There is nothing called "${op.id}" here.` };
+      return { world: { ...world, things: world.things.map((t) => (t === old ? { ...old, model: op.model } : t)) } };
     }
     case "style":
       return { world: { ...world, style: op.style } };

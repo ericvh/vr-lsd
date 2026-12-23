@@ -2,6 +2,7 @@
 // It must stay unable to edit: import nothing here that asks Claude, listens or changes a world.
 import * as THREE from "three";
 import { WorldSchema } from "../shared/world.ts";
+import { fromText, readModel } from "./models.ts";
 import { keyboard, Mover } from "./move.ts";
 import { Panel } from "./panel.ts";
 import { WorldScene } from "./scene.ts";
@@ -35,6 +36,9 @@ const seconds = () => performance.now() / 1000;
 try {
   const world = WorldSchema.parse(JSON.parse($("world").textContent!));
   if (world.name !== "Untitled world") document.title = $("name").textContent = world.name;
+  const models = JSON.parse($("models").textContent!) as Record<string, string>;
+  // One that can't be read is left out, and its thing shows its simpler shapes.
+  await Promise.all(Object.entries(models).map(async ([key, file]) => view.addModel(key, await readModel(fromText(file)))).map((m) => m.catch(() => {})));
   view.show(world, seconds());
 } catch {
   tell("This copy has no world in it, or it was damaged. Ask for a new one.");
