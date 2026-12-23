@@ -40,14 +40,35 @@ The headset connects straight to that computer over your own network. There is n
    npm run blender
    ```
 
-2. It prints an address, a key and the place of a certificate file. [Trust that file on the headset](#trust-the-computer-once), once.
+2. It prints an address, a key and the place of a certificate file. [Trust that file on the headset](#trust-the-computer-once), once, or [use a public name](#use-a-public-name-with-nothing-to-install-on-the-headset) and skip that.
 3. In the app, press **Blender** at the top, enter the address and key, and press **Connect**. You can also paste the whole link as the address.
 
 The address and key stay the same each time, so from then on just start `npm run blender` when you want it. The app looks for it when the page opens and about every 30 seconds after that.
 
 If the address can't be found, the computer may not announce its `.local` name (Macs do; Linux needs Avahi), or a VPN may hide it. Start the server once with another name, such as `BLENDER_ADDRESS=my-computer.home npm run blender`, if your router gives it one. A fixed address like `192.168.1.20` works too. The server remembers it, and makes a new certificate that the headset has to trust. If the computer's firewall asks, allow Node to accept connections.
 
+### Use a public name, with nothing to install on the headset
+
+With a public name of your own, the server gets a normal certificate from [Let's Encrypt](https://letsencrypt.org) that every device already trusts. The name points to the computer's address on your home network, so there is still no tunnel, and nobody outside can connect.
+
+1. Get a name. [FreeMyIP](https://freemyip.com) and [DuckDNS](https://www.duckdns.org) give free ones, each with a private token.
+2. Install [lego](https://go-acme.github.io/lego/) 5 or later. On a Mac: `brew install lego`.
+3. Set it up, then start the server again. It asks for the token without showing it.
+
+   ```sh
+   npm run blender:name -- my-blender.freemyip.com
+   ```
+
+From then on the server renews the certificate, and tells the free service when the computer's home address changes. The token is kept in `.vr-lsd/dns.env` in your home folder, readable only by you.
+
+For a domain with another DNS service, point the name at the computer's home address yourself, put what [lego asks for](https://go-acme.github.io/lego/dns/) in `.vr-lsd/dns.env`, and add the service's code: `npm run blender:name -- blender.example.com --dns cloudflare`.
+
+- The name appears in public lists of certificates, and anyone can look up the home address behind it.
+- Some routers hide public names that point to home addresses. The setup warns you if yours does. Then use another DNS server on the headset, or the certificate below.
+
 ### Trust the computer once
+
+This is only for a server without a public name.
 
 Safari only lets the app's secure page talk to an https address that the headset trusts. So the server makes its own certificate, in `.vr-lsd/trust-this-computer.cer` in your home folder. On a Mac, `open -R ~/.vr-lsd/trust-this-computer.cer` shows it in Finder.
 

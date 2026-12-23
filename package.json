@@ -12,6 +12,7 @@
     "start": "node server/main.ts",
     "headset": "node server/main.ts --tunnel",
     "blender": "node server/main.ts --blender --home",
+    "blender:name": "node server/set-name.ts",
     "blender:check": "node server/check.ts",
     "test": "node --test test/*.test.ts",
     "test:browser": "node test/browser.ts",

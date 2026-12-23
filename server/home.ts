@@ -16,13 +16,13 @@ const DAY = 86_400_000;
 const LASTS = 820 * DAY;
 const RENEW_BEFORE = 14 * DAY;
 
-async function keep(file: string, text: string | Uint8Array) {
+export async function keep(file: string, text: string | Uint8Array) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await writeFile(`${file}.new`, text, { mode: 0o600 });
   await chmod(`${file}.new`, 0o600);
   await rename(`${file}.new`, file);
 }
-const kept = (file: string) =>
+export const kept = (file: string) =>
   readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return "";
     throw error;
@@ -58,13 +58,13 @@ export async function keptPasscode(folder = HOME_FOLDER): Promise<string> {
 export interface Certificate {
   key: string;
   cert: string;
-  /** The file that a headset has to trust, once. */
-  file: string;
-  isNew: boolean;
+  /** The file that a headset has to trust, once. A certificate for a public name needs none. */
+  file?: string;
+  isNew?: boolean;
 }
 
 /** The certificate for this name, made on the first start and used again until it runs out. */
-export async function keptCertificate(name: string, folder = HOME_FOLDER): Promise<Certificate> {
+export async function keptCertificate(name: string, folder = HOME_FOLDER): Promise<Certificate & { file: string }> {
   const store = path.join(folder, "certificate.json");
   const file = path.join(folder, "trust-this-computer.cer");
   try {

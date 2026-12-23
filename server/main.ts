@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import type { Server as SecureServer } from "node:https";
 import Anthropic from "@anthropic-ai/sdk";
 import { askChat } from "../shared/ask.ts";
 import { askClaude } from "../shared/ask-claude.ts";
 import { createApp, type Options } from "./app.ts";
 import { homeName, isNear, keptCertificate, keptPasscode } from "./home.ts";
 import { answers, guarded, install, LOG, uninstall } from "./login.ts";
+import { keepUpToDate, publicCertificate, publicName } from "./public-name.ts";
 import { SANDBOX } from "./sandbox.ts";
 import { findBlender, openWorkshop } from "./workshop.ts";
 
@@ -56,7 +58,13 @@ else if (onlyBlender) {
 // People save the address and key of a Blender server, so those have to stay the same.
 const passcode = (!atLogin && process.env.PASSCODE) || (onlyBlender || home ? await keptPasscode() : randomBytes(9).toString("base64url"));
 const name = home ? await homeName() : "localhost";
-const certificate = home && !plain ? await keptCertificate(name) : null;
+/** With a public name of your own, the certificate is one that every device already trusts. */
+const isPublic = home && !plain && (await publicName())?.name === name;
+const certificate = isPublic ? await publicCertificate(name) : home && !plain ? await keptCertificate(name) : null;
+if (isPublic && !certificate) {
+  console.error(`The certificate for ${name} is missing or has run out. Get a new one: npm run blender:name -- ${name}`);
+  process.exit(1);
+}
 const options: Options = { secure: certificate ?? undefined, admit: home ? isNear : undefined };
 
 const describe = () => {
@@ -65,7 +73,7 @@ const describe = () => {
     console.log(`\nIn the app, press Blender and enter:\n  Address  ${address}\n  Key      ${passcode}\nOr paste this link as the address: ${address}#${passcode}\n`);
   } else console.log(`${home ? "On your network" : "On this computer"}: ${address}#${passcode}`);
   if (home) console.log(`Only devices on the same network can connect. The address and key stay the same each time.${atLogin ? "" : " Press Ctrl+C to stop."}`);
-  if (certificate) {
+  if (certificate?.file) {
     console.log(`${certificate.isNew ? "This certificate is new, so each headset has to trust it once" : "Each headset has to trust this certificate once"}: ${certificate.file}`);
     if (process.platform === "darwin") console.log(`To see it in Finder, for AirDrop: open -R "${certificate.file}"`);
     console.log("How to trust it: https://github.com/ericvh/vr-lsd#trust-the-computer-once");
@@ -95,6 +103,7 @@ app.on("error", (error: NodeJS.ErrnoException) => {
 });
 const ready = () => {
   describe();
+  if (isPublic) keepUpToDate(name, certificate!, (next) => (app as SecureServer).setSecureContext(next), console.log);
   if (tunnel) openTunnel();
 };
 // Without a host it listens on every network, which is what lets other devices in.
