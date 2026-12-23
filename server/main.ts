@@ -7,7 +7,7 @@ import { askClaude } from "../shared/ask-claude.ts";
 import { createApp, type Options } from "./app.ts";
 import { homeName, isNear, keptCertificate, keptPasscode } from "./home.ts";
 import { answers, guarded, install, LOG, uninstall } from "./login.ts";
-import { keepUpToDate, publicCertificate, publicName } from "./public-name.ts";
+import { isOnTailscale, keepUpToDate, publicCertificate, publicName } from "./public-name.ts";
 import { SANDBOX } from "./sandbox.ts";
 import { findBlender, openWorkshop } from "./workshop.ts";
 
@@ -59,20 +59,22 @@ else if (onlyBlender) {
 const passcode = (!atLogin && process.env.PASSCODE) || (onlyBlender || home ? await keptPasscode() : randomBytes(9).toString("base64url"));
 const name = home ? await homeName() : "localhost";
 /** With a public name of your own, the certificate is one that every device already trusts. */
-const isPublic = home && !plain && (await publicName())?.name === name;
+const known = home && !plain ? await publicName() : null;
+const isPublic = known?.name === name;
+const tailscale = isPublic && !!known?.tailscale;
 const certificate = isPublic ? await publicCertificate(name) : home && !plain ? await keptCertificate(name) : null;
 if (isPublic && !certificate) {
   console.error(`The certificate for ${name} is missing or has run out. Get a new one: npm run blender:name -- ${name}`);
   process.exit(1);
 }
-const options: Options = { secure: certificate ?? undefined, admit: home ? isNear : undefined };
+const options: Options = { secure: certificate ?? undefined, admit: home ? (address) => isNear(address) || (tailscale && isOnTailscale(address)) : undefined };
 
 const describe = () => {
   const address = `${certificate ? "https" : "http"}://${name}:${port}/`;
   if (onlyBlender) {
     console.log(`\nIn the app, press Blender and enter:\n  Address  ${address}\n  Key      ${passcode}\nOr paste this link as the address: ${address}#${passcode}\n`);
   } else console.log(`${home ? "On your network" : "On this computer"}: ${address}#${passcode}`);
-  if (home) console.log(`Only devices on the same network can connect. The address and key stay the same each time.${atLogin ? "" : " Press Ctrl+C to stop."}`);
+  if (home) console.log(`Only devices on the same network${tailscale ? " or in your Tailscale network" : ""} can connect. The address and key stay the same each time.${atLogin ? "" : " Press Ctrl+C to stop."}`);
   if (certificate?.file) {
     console.log(`${certificate.isNew ? "This certificate is new, so each headset has to trust it once" : "Each headset has to trust this certificate once"}: ${certificate.file}`);
     if (process.platform === "darwin") console.log(`To see it in Finder, for AirDrop: open -R "${certificate.file}"`);

@@ -2,7 +2,7 @@
 import { lookup, Resolver } from "node:dns/promises";
 import { createInterface } from "node:readline/promises";
 import { keep, kept, HOME_FOLDER } from "./home.ts";
-import { checkName, findLego, freeService, publicCertificate, publicName, renew, savePublicName, saveToken, secretsFile, tellAddress } from "./public-name.ts";
+import { checkName, findLego, freeService, publicCertificate, publicName, renew, savePublicName, saveToken, secretsFile, tailscaleAddress, takesToken, tellAddress } from "./public-name.ts";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -44,11 +44,14 @@ try {
   const name = checkName(given!);
   const free = freeService(name);
   const dns = free ?? option("--dns") ?? stop("Add the service that runs its DNS, by its code from https://go-acme.github.io/lego/dns/ : --dns cloudflare");
+  /** Other devices find the name through Tailscale or Headscale, so public DNS never learns the address. */
+  const tailscale = args.includes("--tailscale");
+  const inside = tailscale ? (tailscaleAddress() ?? stop("This computer is not connected to Tailscale just now.")) : null;
   const lego = (await findLego()) ?? stop("This needs lego 5 or later. On a Mac: brew install lego. Elsewhere: https://github.com/go-acme/lego/releases");
 
   const before = await publicName();
-  if (free) {
-    if (before?.name !== name || !(await kept(secretsFile())) || args.includes("--new-token")) await saveToken(dns, await secret(`Token for ${name} (it stays hidden): `));
+  if (takesToken(dns)) {
+    if (before?.name !== name || before.dns !== dns || !(await kept(secretsFile())) || args.includes("--new-token")) await saveToken(dns, await secret(`${free ? "Token" : "Cloudflare API token"} for ${name} (it stays hidden): `));
   } else if (!(await kept(secretsFile()))) {
     stop(`Put what https://go-acme.github.io/lego/dns/${dns} asks for in ${secretsFile()}, as NAME=value lines, and make the file private (chmod 600).`);
   }
@@ -59,9 +62,9 @@ try {
     ask.close();
     if (!/^y/i.test(answer)) stop("Nothing was requested.");
   }
-  await savePublicName({ ...(before?.name === name ? before : {}), name, dns });
+  await savePublicName({ ...(before?.name === name ? before : {}), name, dns, tailscale });
 
-  if (free) {
+  if (free && !tailscale) {
     // Always told again here, because someone may have pointed the name elsewhere.
     await savePublicName({ name, dns });
     const ip = (await tellAddress()) ?? stop("This computer has no address on a home network just now.");
@@ -82,6 +85,10 @@ try {
   await renew(lego!);
   if (!(await publicCertificate(name))) stop("There is still no certificate for this name.");
   await keep(path.join(HOME_FOLDER, "address"), name);
+  if (inside) {
+    const seen = await lookup(name, { family: 4 }).then((r) => r.address, () => "nothing");
+    if (seen !== inside) console.log(`The name still needs a DNS record: ${name}, type A, ${inside}. For a free name, add it to your Tailscale or Headscale network. Just now the name leads to ${seen} here.`);
+  }
   console.log(`Done. No device has to install anything for ${name}.\nNow start the server again: npm run blender, or npm run blender -- --at-login on a Mac.`);
   process.exit(0);
 } catch (error) {

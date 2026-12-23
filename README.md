@@ -56,14 +56,38 @@ With a public name of your own, the server gets a normal certificate from [Let's
 3. Set it up, then start the server again. It asks for the token without showing it.
 
    ```sh
-   npm run blender:name -- my-blender.freemyip.com
+   npm run blender:name -- my-blender.duckdns.org
    ```
 
 From then on the server renews the certificate, and tells the free service when the computer's home address changes. The token is kept in `.vr-lsd/dns.env` in your home folder, readable only by you.
 
-For a domain with another DNS service, point the name at the computer's home address yourself, put what [lego asks for](https://go-acme.github.io/lego/dns/) in `.vr-lsd/dns.env`, and add the service's code: `npm run blender:name -- blender.example.com --dns cloudflare`.
+#### With a domain of your own
 
-- The name appears in public lists of certificates, and anyone can look up the home address behind it.
+On Cloudflare:
+
+1. Add an A record for the name with the computer's home address. Set it to **DNS only**, not proxied.
+2. Make an [API token](https://dash.cloudflare.com/profile/api-tokens) for that one domain, with two permissions: Zone / DNS / Edit and Zone / Zone / Read.
+3. Run `npm run blender:name -- blender.example.com --dns cloudflare` and paste the token when it asks.
+
+For any other DNS service, add the record there, put what [lego asks for](https://go-acme.github.io/lego/dns/) in `.vr-lsd/dns.env`, and use the service's code in place of `cloudflare`.
+
+#### With Tailscale or Headscale
+
+If the computer and the headset are both in your own Tailscale or [Headscale](https://headscale.net) network, the name can lead there instead. That works away from home too, and your home address stays private.
+
+1. Set it up with `--tailscale`. A free service is then only used to prove that the name is yours.
+
+   ```sh
+   npm run blender:name -- my-blender.freemyip.com --tailscale
+   ```
+
+2. Point the name at the Tailscale address that the setup prints. With a domain of your own, use that address in its A record. With a free name, add a DNS record to your network instead: in Headscale that is one entry under [`dns.extra_records`](https://headscale.net/stable/ref/dns/).
+3. Start the server again. It then also accepts devices from your Tailscale network.
+
+#### Good to know
+
+- The name appears in public lists of certificates. Without `--tailscale`, anyone can also look up the home address behind it.
+- FreeMyIP refused a home address when we tried, so use it with `--tailscale`. We have not tried DuckDNS.
 - Some routers hide public names that point to home addresses. The setup warns you if yours does. Then use another DNS server on the headset, or the certificate below.
 
 ### Trust the computer once
@@ -101,7 +125,7 @@ If you have a computer with its own https address, run `node server/main.ts --bl
 
 ### What it can and can't do
 
-- With `npm run blender`, only devices on the same network can connect, and they need the key. On a network you share with strangers, stop it.
+- With `npm run blender`, only devices on the same network can connect (and those in your Tailscale network, if you set that up), and they need the key. On a network you share with strangers, stop it.
 - `npm run headset` is separate: it still uses a temporary public address, for the whole app including your AI. If Blender is installed, that page is already connected to it.
 
 The AI only picks a builder and its settings, such as a height or a color. It never sends code. The builders are in `blender/build.py`, the settings they take are in `shared/models.ts`, and Blender gets none of the server's keys. Models are not drawn in the wireframe look, or when all of them together pass 300,000 triangles. A view-only copy carries its models inside the file, at about 1.4 MB for each tree.

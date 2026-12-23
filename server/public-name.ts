@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { X509Certificate } from "node:crypto";
 import { access, constants } from "node:fs/promises";
-import { BlockList, isIPv4 } from "node:net";
+import { BlockList, isIP, isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { HOME_FOLDER, keep, kept, type Certificate } from "./home.ts";
@@ -27,6 +27,10 @@ const FREE: Record<string, { ending: string; token: string; url: (name: string, 
   },
 };
 
+/** The services that need only one token, by what lego calls it. */
+const TOKENS: Record<string, string> = { ...Object.fromEntries(Object.entries(FREE).map(([dns, { token }]) => [dns, token])), cloudflare: "CF_DNS_API_TOKEN" };
+export const takesToken = (dns: string) => dns in TOKENS;
+
 export interface PublicName {
   name: string;
   /** The DNS service, by the code that lego gives it. */
@@ -34,6 +38,8 @@ export interface PublicName {
   /** The address that the free service was last told, and when. */
   ip?: string;
   told?: number;
+  /** The name leads to this computer only inside a Tailscale or Headscale network, which has its own DNS record for it. */
+  tailscale?: boolean;
 }
 
 const settingsFile = (folder: string) => path.join(folder, "public-name.json");
@@ -60,10 +66,10 @@ export function checkName(name: string): string {
 export async function saveToken(dns: string, token: string, folder = HOME_FOLDER) {
   const clean = token.trim();
   if (!/^[\w.-]{6,200}$/.test(clean)) throw new Error("That does not look like a token.");
-  await keep(secretsFile(folder), `${FREE[dns]!.token}=${clean}\n`);
+  await keep(secretsFile(folder), `${TOKENS[dns]!}=${clean}\n`);
 }
 async function token(dns: string, folder: string): Promise<string> {
-  const line = (await kept(secretsFile(folder))).split("\n").find((l) => l.startsWith(`${FREE[dns]!.token}=`));
+  const line = (await kept(secretsFile(folder))).split("\n").find((l) => l.startsWith(`${TOKENS[dns]!}=`));
   if (!line) throw new Error(`There is no token in ${secretsFile(folder)}.`);
   return line.slice(line.indexOf("=") + 1).trim();
 }
@@ -87,6 +93,23 @@ export function homeAddress(networks = networkInterfaces(), preferred = ""): str
     .map((a) => a.address);
   return found.includes(preferred) ? preferred : (found[0] ?? null);
 }
+const TAILSCALE = new BlockList();
+TAILSCALE.addSubnet("100.64.0.0", 10);
+TAILSCALE.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
+
+/** This computer's own address in its Tailscale network. Some internet providers use the same range, so only a VPN counts. */
+export function tailscaleAddress(networks = networkInterfaces()): string | null {
+  const own = Object.entries(networks)
+    .filter(([name]) => /^(utun|tun|tailscale)/i.test(name))
+    .flatMap(([, all]) => all ?? [])
+    .find((a) => a.family === "IPv4" && TAILSCALE.check(a.address));
+  return own?.address ?? null;
+}
+/** Whether an address is a device in the Tailscale network that this computer is part of. */
+export function isOnTailscale(address: string | undefined, networks = networkInterfaces()): boolean {
+  const plain = address?.replace(/^::ffff:(?=\d+\.)/i, "") ?? "";
+  return isIP(plain) > 0 && TAILSCALE.check(plain, isIP(plain) === 6 ? "ipv6" : "ipv4") && tailscaleAddress(networks) !== null;
+}
 /** The address that outgoing connections use. Nothing is sent. */
 const outgoing = () =>
   new Promise<string>((done) => {
@@ -99,7 +122,7 @@ const outgoing = () =>
 /** Tells a free service this computer's address, when it changed or was last told a month ago. */
 export async function tellAddress(folder = HOME_FOLDER, send: (url: string) => Promise<string> = fetchText, address?: string): Promise<string | null> {
   const known = await publicName(folder);
-  if (!known || !FREE[known.dns]) return null;
+  if (!known || !FREE[known.dns] || known.tailscale) return null;
   const ip = address ?? homeAddress(networkInterfaces(), await outgoing());
   if (!ip || !isIPv4(ip)) return null; // no network just now
   if (known.ip === ip && Date.now() - (known.told ?? 0) < 30 * DAY) return ip;

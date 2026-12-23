@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { keptCertificate } from "../server/home.ts";
-import { checkName, freeService, homeAddress, publicCertificate, publicName, renew, savePublicName, saveToken, secretsFile, tellAddress, withoutSecrets } from "../server/public-name.ts";
+import { checkName, freeService, homeAddress, isOnTailscale, publicCertificate, publicName, renew, savePublicName, saveToken, secretsFile, tailscaleAddress, tellAddress, withoutSecrets } from "../server/public-name.ts";
 
 async function folder(t: test.TestContext) {
   const at = await mkdtemp(path.join(tmpdir(), "vr-lsd-name-"));
@@ -25,6 +25,7 @@ test("the free service hears a new address once, and the token stays private", a
   await savePublicName({ name: "v.freemyip.com", dns: "freemyip" }, at);
   await saveToken("freemyip", "abc123secret\n", at);
   if (process.platform !== "win32") assert.equal((await stat(secretsFile(at))).mode & 0o077, 0);
+  await saveToken("cloudflare", "cf_secret-1", await folder(t));
   await assert.rejects(saveToken("freemyip", "two words", at), /look like a token/);
   const sent: URL[] = [];
   const send = async (url: string) => (sent.push(new URL(url)), "OK\nIP changed");
@@ -49,6 +50,23 @@ test("the home address is not that of a VPN or a virtual machine", () => {
   assert.equal(homeAddress(networks, "192.168.2.132"), "192.168.2.132");
   assert.equal(homeAddress(networks, "10.9.0.2"), "192.168.2.164");
   assert.equal(homeAddress({ en0: at("10.0.0.7", 32) }), null);
+});
+
+test("Tailscale devices count only when this computer is in a Tailscale network", async (t) => {
+  const at = (address: string) => [{ address, cidr: `${address}/32`, family: "IPv4", internal: false }] as never;
+  const inside = { utun6: at("100.64.0.3"), en0: at("192.168.2.164") };
+  const outside = { utun4: at("10.9.0.2"), en0: at("100.70.1.1") }; // an internet provider's address, and another VPN
+  assert.equal(tailscaleAddress(inside), "100.64.0.3");
+  assert.equal(tailscaleAddress(outside), null);
+  for (const yes of ["100.64.0.9", "::ffff:100.127.1.2", "fd7a:115c:a1e0::9"]) {
+    assert.ok(isOnTailscale(yes, inside), yes);
+    assert.ok(!isOnTailscale(yes, outside), yes);
+  }
+  for (const no of ["100.128.0.1", "8.8.8.8", "fd00::1", "", undefined]) assert.ok(!isOnTailscale(no, inside), String(no));
+  const folderAt = await folder(t);
+  await savePublicName({ name: "v.freemyip.com", dns: "freemyip", tailscale: true }, folderAt);
+  await saveToken("freemyip", "abc123secret", folderAt);
+  assert.equal(await tellAddress(folderAt, async () => assert.fail("nothing is sent"), "192.168.1.5"), null);
 });
 
 test("lego gets what it needs and nothing more, and its complaints hide the token", { skip: process.platform === "win32" }, async (t) => {
