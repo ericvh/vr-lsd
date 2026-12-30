@@ -77,7 +77,7 @@ async function models(to: Connection): Promise<string[]> {
         : chatHeaders(to.key),
     });
   } catch {
-    if (to.provider !== "own") throw new Error(`${name} could not be reached.`);
+    if (to.provider !== "own") throw new Error(UNREACHED(name));
     throw new Error(
       `This page could not reach that address. The server must be running and must allow requests from ${location.origin} (for Ollama, set OLLAMA_ORIGINS to that).${blocked(to.url) ? ` ${PLAIN_HTTP}` : ""}`,
     );
@@ -96,6 +96,8 @@ async function models(to: Connection): Promise<string[]> {
 /** These services list everything they offer, including models that can't hold a conversation or answer right away. */
 const NOT_CHAT = /embed|tts|image|audio|whisper|moderation|realtime|transcribe|veo|imagen|sora|dall-e|:batch$/i;
 
+/** The browser gives no reason when a request never arrives, so name the usual ones. */
+const UNREACHED = (name: string) => `This page could not reach ${name}. Check the internet connection. A VPN, a work network or a content blocker can also stop it.`;
 const PLAIN_HTTP = "Safari does not let a secure page like this one reach a plain http address. Give the model an https address, or run this project's server beside it.";
 const blocked = (url: string) => location.protocol === "https:" && /^http:/i.test(url);
 
@@ -216,7 +218,8 @@ export function setUpConnections(hasServer: boolean, page: Page) {
 
   /** Checks the key and address, then moves on to the models. */
   const test = async () => {
-    const to: Connection = { provider, url: tidy(url.value), key: key.value.trim(), model: "" };
+    // Only an address someone typed needs tidying. Claude's own address has no /v1, and adding one breaks it.
+    const to: Connection = { provider, url: provider === "own" ? tidy(url.value) : PROVIDERS[provider].url, key: key.value.trim(), model: "" };
     const mine = ++turn;
     next.disabled = true;
     problem.textContent = "Testing the connection…";

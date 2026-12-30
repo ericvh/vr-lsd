@@ -209,7 +209,10 @@ async function ownKey() {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
     if (sent.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     if (sent.headers().authorization !== "Bearer sk-good") return route.fulfill({ status: 401, headers, json: { type: "error", error: { type: "authentication_error", message: "no" } } });
-    if (sent.url().includes("/v1/models")) return route.fulfill({ headers, json: { data: [{ id: "claude-opus-5-6" }] } });
+    const { pathname } = new URL(sent.url());
+    // The real service answers a wrong path with no permission for the page, which the browser reports as a failed request.
+    if (pathname !== "/v1/models" && pathname !== "/v1/messages") return route.abort();
+    if (pathname === "/v1/models") return route.fulfill({ headers, json: { data: [{ id: "claude-opus-5-6" }] } });
     const reply = await fetch(claude.client.baseURL + "/v1/messages?beta=true", { method: "POST", body: sent.postData() });
     return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: await reply.text() });
   });

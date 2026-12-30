@@ -70,7 +70,7 @@ export function explain(error: unknown, whose: string, model: string): string {
   if (error instanceof Anthropic.PermissionDeniedError) return `${whose} Claude key may not use this model.`;
   if (error instanceof Anthropic.NotFoundError) return `Claude has no model called "${model}".`;
   if (error instanceof Anthropic.RateLimitError) return "Claude is rate limited. Wait a moment and try again.";
-  if (error instanceof Anthropic.APIConnectionError) return "Claude could not be reached.";
+  if (error instanceof Anthropic.APIConnectionError) return "Claude could not be reached. Check the internet connection. A VPN, a work network or a content blocker can also stop it.";
   if (error instanceof Anthropic.APIError) return `Claude returned an error (${error.status ?? "unknown"}).`;
   return "Claude could not be asked. Is a key set?";
 }
